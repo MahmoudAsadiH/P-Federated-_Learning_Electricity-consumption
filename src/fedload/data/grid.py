@@ -78,12 +78,13 @@ class RegularGrid:
     def frame(self, household_id: int) -> pd.DataFrame:
         """The series of one household as a table."""
         row = int(np.flatnonzero(self.household_ids == household_id)[0])
+        offtake, injection = self.offtake_kwh[row], self.injection_kwh[row]
         return pd.DataFrame(
             {
                 "timestamp": self.times,
-                "offtake_kwh": self.offtake_kwh[row],
-                "injection_kwh": self.injection_kwh[row],
-                "net_load_kw": self.net_load_kw()[row],
+                "offtake_kwh": offtake,
+                "injection_kwh": injection,
+                "net_load_kw": (offtake - injection) * 4.0,
             }
         )
 

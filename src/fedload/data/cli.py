@@ -2,6 +2,7 @@
 
 fedload-data download     fetch the Fluvius archives
 fedload-data ingest       convert the CSV files to parquet, one file per household type
+fedload-data prepare      check and choose households, write one file per household
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import logging
 from fedload.config import DEFAULT_DATA_CONFIG, load_data_config
 from fedload.data.download import download_raw
 from fedload.data.ingest import ingest
+from fedload.data.prepare import prepare
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("--force", action="store_true", help="download again")
     ingest_cmd = commands.add_parser("ingest", help="convert the raw CSV files to parquet")
     ingest_cmd.add_argument("--overwrite", action="store_true")
+    commands.add_parser("prepare", help="check and choose households, write one file each")
     return parser
 
 
@@ -36,6 +39,9 @@ def main(argv: list[str] | None = None) -> None:
         download_raw(config.raw_dir, check_hash=not args.skip_hash_check, force=args.force)
     elif args.command == "ingest":
         ingest(config.raw_dir, config.interim_dir / "readings", overwrite=args.overwrite)
+    elif args.command == "prepare":
+        overview = prepare(config)
+        print(overview.groupby(["role", "type"], sort=False).size().unstack("role").to_string())
 
 
 if __name__ == "__main__":
