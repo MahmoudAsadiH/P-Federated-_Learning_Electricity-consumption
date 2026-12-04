@@ -21,3 +21,11 @@ def test_data_config_has_the_agreed_test_period():
 def test_split_dates_must_be_ordered():
     with pytest.raises(ValueError):
         Split(date(2024, 11, 14), date(2024, 9, 30), date(2024, 12, 31))
+
+
+def test_data_config_has_the_agreed_number_of_households():
+    selection = load_data_config(CONFIG).selection
+    # 8 household types: 160 in the federation, 40 new households, 16 for development
+    assert 8 * selection.federation == 160
+    assert 8 * selection.new == 40
+    assert 8 * selection.development == 16

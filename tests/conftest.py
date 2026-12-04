@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from fedload.data.grid import RegularGrid, year_grid
+
 YEAR = 2024
 TIMEZONE = "Europe/Brussels"
 
@@ -40,3 +42,15 @@ def make_readings(household_ids, seed: int = 0, solar: bool = False) -> pd.DataF
 @pytest.fixture
 def readings() -> pd.DataFrame:
     return make_readings([11, 12, 13], seed=1, solar=True)
+
+
+def make_grid(household_ids, seed: int = 0, solar: bool = False) -> RegularGrid:
+    """Random households that are already on the regular grid."""
+    rng = np.random.default_rng(seed)
+    times = year_grid(YEAR)
+    shape = (len(household_ids), len(times))
+    offtake = rng.uniform(0.01, 0.5, size=shape).astype(np.float32)
+    injection = np.zeros(shape, dtype=np.float32)
+    if solar:
+        injection = rng.uniform(0.0, 0.3, size=shape).astype(np.float32)
+    return RegularGrid(np.asarray(household_ids), times, offtake, injection)

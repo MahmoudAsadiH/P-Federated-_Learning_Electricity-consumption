@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -25,6 +25,28 @@ class Split:
 
 
 @dataclass(frozen=True)
+class ExclusionRules:
+    """Limits that decide whether a household is left out of the project."""
+
+    annual_offtake_below_kwh: float = 500.0
+    inactive_day_below_kwh: float = 0.2
+    inactive_days_in_a_row: int = 14
+    flat_days_in_a_row: int = 7
+    solar_months_with_injection: int = 12
+    injection_without_solar_kwh: float = 0.0
+
+
+@dataclass(frozen=True)
+class Selection:
+    """Number of households per type for every role and the seed of the draw."""
+
+    seed: int = 2024
+    federation: int = 20
+    new: int = 5
+    development: int = 2
+
+
+@dataclass(frozen=True)
 class DataConfig:
     raw_dir: Path
     interim_dir: Path
@@ -32,6 +54,8 @@ class DataConfig:
     year: int
     timezone: str
     split: Split
+    exclusion: ExclusionRules = field(default_factory=ExclusionRules)
+    selection: Selection = field(default_factory=Selection)
 
 
 def load_data_config(path: Path | str = DEFAULT_DATA_CONFIG) -> DataConfig:
@@ -45,4 +69,6 @@ def load_data_config(path: Path | str = DEFAULT_DATA_CONFIG) -> DataConfig:
         year=int(raw["year"]),
         timezone=str(raw["timezone"]),
         split=split,
+        exclusion=ExclusionRules(**raw.get("exclusion", {})),
+        selection=Selection(**raw.get("selection", {})),
     )

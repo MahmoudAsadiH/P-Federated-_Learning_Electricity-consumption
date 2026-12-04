@@ -13,3 +13,19 @@ split:
   train_end: "2024-09-30"
   validation_end: "2024-11-14"
   test_end: "2024-12-31"
+
+# A household is left out when one of these is true (see fedload/data/quality.py).
+exclusion:
+  annual_offtake_below_kwh: 500     # the house is hardly used
+  inactive_day_below_kwh: 0.2       # a day with less offtake + injection counts as inactive
+  inactive_days_in_a_row: 14        # the house stood empty
+  flat_days_in_a_row: 7             # the same value for a week: house empty or meter stuck
+  solar_months_with_injection: 12   # a home with solar panels injects in every month
+  injection_without_solar_kwh: 0.0  # a home without solar panels does not inject
+
+# Households per type. They are drawn in a fixed pseudo-random order.
+selection:
+  seed: 2024
+  federation: 20    # take part in the federated training
+  new: 5            # kept apart for the new-household test
+  development: 2    # used to choose the forecasting model
