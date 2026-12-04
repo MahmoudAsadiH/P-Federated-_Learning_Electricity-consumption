@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -22,6 +22,15 @@ class Split:
     def __post_init__(self) -> None:
         if not self.train_end < self.validation_end < self.test_end:
             raise ValueError("split dates must be in chronological order")
+
+    def periods(self, first_day: date) -> dict[str, tuple[date, date]]:
+        """First and last day of every period, for data that starts on ``first_day``."""
+        one_day = timedelta(days=1)
+        return {
+            "train": (first_day, self.train_end),
+            "validation": (self.train_end + one_day, self.validation_end),
+            "test": (self.validation_end + one_day, self.test_end),
+        }
 
 
 @dataclass(frozen=True)
