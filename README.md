@@ -19,7 +19,7 @@ federated model that is fine-tuned per household.
 Work in progress. Done so far:
 
 - [x] project setup
-- [ ] data pipeline (download, ingestion and clock-change handling done; household selection next)
+- [x] data pipeline
 - [ ] evaluation module and reference models
 - [ ] federated training (FedAvg, gossip, hybrid)
 - [ ] personalisation
@@ -47,6 +47,7 @@ licence.
 ```bash
 fedload-data download   # two zip archives of about 200 MB each, checked against a SHA-256
 fedload-data ingest     # CSV -> parquet, one file per household type
+fedload-data prepare    # check and choose households, one parquet file per household
 ```
 
 Things to know about the raw files:
@@ -59,8 +60,57 @@ Things to know about the raw files:
   hour is interpolated and the repeated quarter-hours are averaged, so every
   household has 366 x 96 = 35,136 values.
 
+### Which households are used
+
+`fedload-data prepare` looks at all 2,400 households and leaves out the ones
+whose readings do not show one household type for the whole year:
+
+| Rule | Limit | Households |
+|---|---|---|
+| Solar home that does not inject in every month (panels installed during the year) | fewer than 12 months | 14 |
+| Home without solar label that injects | more than 0 kWh | 3 |
+| House hardly used | less than 500 kWh offtake in the year | 5 |
+| House empty | 14 days in a row below 0.2 kWh | 15 |
+| Same value for a week (house empty or meter stuck) | 7 days in a row | 17 |
+
+Some households break two rules; 42 are left out in total. The limits are in
+`configs/data.yaml`. An empty house with solar panels cannot be found this way,
+because its panels keep injecting.
+
+From the usable households of every type 27 are drawn in a fixed pseudo-random
+order: 20 for the federation (160 in total), 5 that are kept apart as new
+households (40) and 2 for choosing the forecasting model (16). The result is
+written to `data/processed/`:
+
+- `households.csv`: the 216 chosen households with their type and role
+- `quality.csv`: all 2,400 households with the outcome of the rules
+- `households/household_<id>.parquet`: one year of one household with the
+  columns `timestamp`, `offtake_kwh`, `injection_kwh` and `net_load_kw`
+
+### Samples, split and scaling
+
+One sample is one day. The input is the net load of the 7 days before (672
+values) together with calendar features of the day itself: weekday, Belgian
+public holiday, Flemish school holiday and the time of the year. The target is
+the net load of that day (96 values). The period of a sample follows from its
+day; its history may reach back into the period before.
+
+| Period | Days that are forecast | Samples per household |
+|---|---|---|
+| train | 8 January - 30 September 2024 | 267 |
+| validation | 1 October - 14 November 2024 | 45 |
+| test | 15 November - 31 December 2024 | 47 |
+
+The net load is scaled with the mean and the standard deviation of the
+household's own training period. These two numbers are computed on the client
+and stay there.
+
 ## Tests
 
 ```bash
 pytest
 ```
+
+The tests in `tests/test_dataset.py` check the prepared dataset itself (number
+of households per type and role, 35,136 values per household, no gaps or
+duplicates). They are skipped as long as `fedload-data prepare` has not run.
