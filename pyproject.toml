@@ -23,6 +23,9 @@ dev = [
     "ruff>=0.6",
 ]
 
+[project.scripts]
+fedload-data = "fedload.data.cli:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/fedload"]
 

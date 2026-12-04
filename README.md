@@ -19,7 +19,7 @@ federated model that is fine-tuned per household.
 Work in progress. Done so far:
 
 - [x] project setup
-- [ ] data pipeline
+- [ ] data pipeline (download, ingestion and clock-change handling done; household selection next)
 - [ ] evaluation module and reference models
 - [ ] federated training (FedAvg, gossip, hybrid)
 - [ ] personalisation
@@ -39,8 +39,25 @@ pip install -e ".[dev]"
 ## Data
 
 The project uses the Fluvius open dataset with quarter-hour values of 2,400
-anonymised residential digital meters in Flanders for the year 2024. See
-[data/README.md](data/README.md) for the source and the licence.
+anonymised residential digital meters in Flanders for the year 2024 (300 meters
+for each of 8 household types: with or without solar panels, heat pump and
+electric vehicle). See [data/README.md](data/README.md) for the source and the
+licence.
+
+```bash
+fedload-data download   # two zip archives of about 200 MB each, checked against a SHA-256
+fedload-data ingest     # CSV -> parquet, one file per household type
+```
+
+Things to know about the raw files:
+
+- Offtake and injection are given in kWh per quarter-hour. Net load in kW is
+  `(offtake - injection) * 4`.
+- The timestamps end in `Z` but are local Belgian time, not UTC. On 31 March the
+  hour 02:00-03:00 is missing (92 values) and on 27 October it occurs twice
+  (100 values). The pipeline brings both days to 96 quarter-hours: the missing
+  hour is interpolated and the repeated quarter-hours are averaged, so every
+  household has 366 x 96 = 35,136 values.
 
 ## Tests
 
