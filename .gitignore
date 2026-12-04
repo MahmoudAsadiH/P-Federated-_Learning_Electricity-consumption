@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project data and outputs (the dataset is downloaded, see README)
+data/*
+!data/README.md
+outputs/
+runs/
+*.pt

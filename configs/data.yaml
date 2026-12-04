@@ -1,0 +1,15 @@
+# Settings for preparing the Fluvius 2024 quarter-hour dataset.
+
+raw_dir: data/raw/fluvius_2024
+interim_dir: data/interim
+processed_dir: data/processed
+
+year: 2024
+timezone: Europe/Brussels
+
+# Chronological split. A day belongs to a period when the day that is forecast
+# lies in that period; the 7 days of history may reach back into the previous one.
+split:
+  train_end: "2024-09-30"
+  validation_end: "2024-11-14"
+  test_end: "2024-12-31"
