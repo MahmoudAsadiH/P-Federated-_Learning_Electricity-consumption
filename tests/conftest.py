@@ -1,8 +1,17 @@
+from dataclasses import replace
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from fedload.config import Selection, load_data_config
 from fedload.data.grid import RegularGrid, year_grid
+from fedload.data.prepare import prepare
+from fedload.data.sources import HOUSEHOLD_TYPES
+
+CONFIG_FILE = Path(__file__).resolve().parents[1] / "configs" / "data.yaml"
+PER_TYPE = 5
 
 YEAR = 2024
 TIMEZONE = "Europe/Brussels"
@@ -54,3 +63,27 @@ def make_grid(household_ids, seed: int = 0, solar: bool = False) -> RegularGrid:
     if solar:
         injection = rng.uniform(0.0, 0.3, size=shape).astype(np.float32)
     return RegularGrid(np.asarray(household_ids), times, offtake, injection)
+
+
+@pytest.fixture(scope="session")
+def prepared(tmp_path_factory):
+    """A small prepared dataset: five random households for each of the eight types.
+
+    Returns the configuration that points to it and the overview of the chosen
+    households (per type 2 for the federation, 1 new and 1 for development).
+    """
+    root = tmp_path_factory.mktemp("data")
+    config = replace(
+        load_data_config(CONFIG_FILE),
+        interim_dir=root / "interim",
+        processed_dir=root / "processed",
+        selection=Selection(seed=1, federation=2, new=1, development=1),
+    )
+    readings_dir = config.interim_dir / "readings"
+    readings_dir.mkdir(parents=True)
+    for number, htype in enumerate(HOUSEHOLD_TYPES):
+        ids = range(number * 300 + 1, number * 300 + PER_TYPE + 1)
+        frame = make_readings(ids, seed=number, solar=htype.solar)
+        frame.to_parquet(readings_dir / f"{htype.key}.parquet", index=False)
+    overview = prepare(config)
+    return config, overview

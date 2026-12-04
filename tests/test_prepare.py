@@ -1,39 +1,10 @@
-from dataclasses import replace
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
-import pytest
 
-from conftest import make_readings
-from fedload.config import Selection, load_data_config
+from conftest import PER_TYPE
 from fedload.data.grid import year_grid
 from fedload.data.prepare import prepare
-from fedload.data.sources import HOUSEHOLD_TYPES
 from fedload.data.store import household_path, read_household, read_overview
-
-CONFIG = Path(__file__).resolve().parents[1] / "configs" / "data.yaml"
-PER_TYPE = 5
-
-
-@pytest.fixture(scope="module")
-def prepared(tmp_path_factory):
-    """A small dataset: five random households for each of the eight types."""
-    root = tmp_path_factory.mktemp("data")
-    config = replace(
-        load_data_config(CONFIG),
-        interim_dir=root / "interim",
-        processed_dir=root / "processed",
-        selection=Selection(seed=1, federation=2, new=1, development=1),
-    )
-    readings_dir = config.interim_dir / "readings"
-    readings_dir.mkdir(parents=True)
-    for number, htype in enumerate(HOUSEHOLD_TYPES):
-        ids = range(number * 300 + 1, number * 300 + PER_TYPE + 1)
-        readings = make_readings(ids, seed=number, solar=htype.solar)
-        readings.to_parquet(readings_dir / f"{htype.key}.parquet", index=False)
-    overview = prepare(config)
-    return config, overview
 
 
 def test_overview_lists_the_chosen_households(prepared):

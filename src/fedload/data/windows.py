@@ -116,6 +116,15 @@ class HouseholdData:
     def from_file(cls, path: Path | str, split: Split) -> HouseholdData:
         return cls.from_frame(pd.read_parquet(path), split)
 
+    @property
+    def naive_scale(self) -> float:
+        """Training-period MAE of "the same quarter-hour one week earlier", in kW.
+
+        This is the number the MASE divides by.
+        """
+        train = self.samples["train"]
+        return float(np.abs(train.target - train.history[:, :QUARTERS_PER_DAY]).mean())
+
     def inputs(self, period: str) -> np.ndarray:
         """Model input: scaled history followed by the calendar features."""
         samples = self.samples[period]

@@ -20,7 +20,7 @@ Work in progress. Done so far:
 
 - [x] project setup
 - [x] data pipeline
-- [ ] evaluation module and reference models
+- [ ] evaluation module and reference models (error measures and naive forecasts done)
 - [ ] federated training (FedAvg, gossip, hybrid)
 - [ ] personalisation
 - [ ] experiments
@@ -104,6 +104,42 @@ day; its history may reach back into the period before.
 The net load is scaled with the mean and the standard deviation of the
 household's own training period. These two numbers are computed on the client
 and stay there.
+
+## Evaluation
+
+Every forecast is compared with the observed net load of the same household
+and day, in kW. Net load can be zero or negative, so percentage errors such as
+MAPE are not used.
+
+| Measure | Meaning |
+|---|---|
+| MAE | mean absolute error |
+| RMSE | root mean squared error |
+| MASE | MAE divided by the MAE that "the same quarter-hour one week earlier" had in the training period of the household; below 1 is better than that naive forecast |
+| R2 | part of the variation in the observed load that the forecast explains |
+| peak error | mean absolute error of the highest value of the day |
+
+The measures are computed per household and then summarised over the
+households (mean, median, per household type).
+
+### Naive forecasts
+
+```bash
+python -m fedload.experiments.naive --role federation --period test
+```
+
+Mean over the 160 federation households, test period (15 November - 31 December 2024):
+
+| Forecast | MAE (kW) | RMSE (kW) | MASE | R2 | Peak error (kW) |
+|---|---|---|---|---|---|
+| yesterday | 0.660 | 1.154 | 1.150 | -0.414 | 1.020 |
+| same weekday one week earlier | 0.674 | 1.164 | 1.185 | -0.420 | 1.097 |
+| mean of the last 7 days | 0.567 | 0.899 | 0.998 | 0.157 | 1.408 |
+| median of the last 7 days | 0.515 | 0.947 | 0.896 | 0.093 | 1.396 |
+
+The median of the last 7 days has the lowest MAE for 148 of the 160 households
+and is the naive forecast the learned models have to beat. Averaging over a
+week lowers MAE and RMSE but flattens the peaks, which shows in the peak error.
 
 ## Tests
 
