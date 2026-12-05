@@ -6,7 +6,7 @@ import pytest
 
 from conftest import make_grid
 from fedload.config import Split
-from fedload.data.calendar import CALENDAR_FEATURES
+from fedload.data.calendar import CALENDAR_FEATURES, calendar_features
 from fedload.data.windows import (
     HISTORY_SIZE,
     INPUT_SIZE,
@@ -40,6 +40,18 @@ def test_one_sample_per_day_after_the_first_week(counting_frame):
     assert samples.history.shape == (359, HISTORY_SIZE) == (359, 672)
     assert samples.target.shape == (359, OUTPUT_SIZE) == (359, 96)
     assert samples.calendar.shape == (359, len(CALENDAR_FEATURES))
+
+
+def test_calendar_features_belong_to_the_day_that_is_forecast(counting_frame):
+    samples = make_samples(counting_frame)
+    assert np.array_equal(samples.calendar, calendar_features(samples.days))
+    # the first sample is Monday 8 January
+    assert samples.calendar[0, CALENDAR_FEATURES.index("mon")] == 1
+    assert samples.calendar[1, CALENDAR_FEATURES.index("tue")] == 1
+    holidays = samples.days[samples.calendar[:, CALENDAR_FEATURES.index("public_holiday")] == 1]
+    assert len(holidays) == 9  # all public holidays of 2024 except 1 January
+    assert pd.Timestamp("2024-12-25") in holidays
+    assert pd.Timestamp("2024-12-24") not in holidays
 
 
 def test_history_is_the_week_before_and_target_the_day_itself(counting_frame):
@@ -80,17 +92,21 @@ def test_scaler_only_looks_at_the_training_period(frame):
 
 def test_inputs_and_targets_are_scaled(frame):
     data = HouseholdData.from_frame(frame, SPLIT)
-    inputs, targets = data.inputs("train"), data.targets("train")
-    assert inputs.shape == (267, INPUT_SIZE) and inputs.dtype == np.float32
-    assert targets.shape == (267, OUTPUT_SIZE) and targets.dtype == np.float32
-    samples = data.samples["train"]
-    np.testing.assert_allclose(
-        inputs[:, :HISTORY_SIZE], (samples.history - data.scaler.mean) / data.scaler.std, atol=1e-5
-    )
-    assert (inputs[:, HISTORY_SIZE:] == samples.calendar).all()
-    np.testing.assert_allclose(data.scaler.unscale(targets), samples.target, atol=1e-5)
+    mean, std = data.scaler.mean, data.scaler.std
+    # every period is scaled with the numbers of the training period
+    for period, count in (("train", 267), ("validation", 45), ("test", 47)):
+        inputs, targets = data.inputs(period), data.targets(period)
+        assert inputs.shape == (count, INPUT_SIZE) and inputs.dtype == np.float32
+        assert targets.shape == (count, OUTPUT_SIZE) and targets.dtype == np.float32
+        samples = data.samples[period]
+        np.testing.assert_allclose(
+            inputs[:, :HISTORY_SIZE], (samples.history - mean) / std, atol=1e-5
+        )
+        assert (inputs[:, HISTORY_SIZE:] == samples.calendar).all()
+        np.testing.assert_allclose(targets, (samples.target - mean) / std, atol=1e-5)
+        np.testing.assert_allclose(data.scaler.unscale(targets), samples.target, atol=1e-5)
     # scaled training targets are roughly centred
-    assert abs(float(targets.mean())) < 0.1
+    assert abs(float(data.targets("train").mean())) < 0.1
 
 
 def test_scaler_of_a_constant_series_does_not_divide_by_zero():
@@ -108,3 +124,21 @@ def test_series_must_hold_whole_days(frame):
         make_samples(pd.concat([frame.iloc[:96], frame.iloc[192:288]]))
     with pytest.raises(ValueError, match="at least 8 days"):
         make_samples(frame.iloc[: 7 * 96])
+
+
+def test_scaler_needs_readings_without_missing_values():
+    with pytest.raises(ValueError):
+        Scaler.fit(np.array([]))
+    with pytest.raises(ValueError):
+        Scaler.fit(np.array([0.2, np.nan, 0.4]))
+    with pytest.raises(ValueError):
+        Scaler.fit(np.array([0.2, np.inf]))
+
+
+def test_household_must_cover_the_whole_split(frame):
+    stamps = pd.DatetimeIndex(frame["timestamp"])
+    with pytest.raises(ValueError, match="test period"):
+        HouseholdData.from_frame(frame[np.asarray(stamps < "2024-12-01")], SPLIT)
+    with pytest.raises(ValueError):
+        # no readings in the training period at all
+        HouseholdData.from_frame(frame[np.asarray(stamps >= "2024-10-10")], SPLIT)

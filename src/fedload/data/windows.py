@@ -85,8 +85,11 @@ class Scaler:
 
     @classmethod
     def fit(cls, values: np.ndarray) -> Scaler:
-        mean = float(np.mean(values, dtype=np.float64))
-        std = float(np.std(values, dtype=np.float64))
+        values = np.asarray(values, dtype=np.float64)
+        if values.size == 0 or not np.isfinite(values).all():
+            raise ValueError("the scaling needs at least one reading and no missing values")
+        mean, std = float(values.mean()), float(values.std())
+        # a constant series is only shifted, not divided by (almost) zero
         return cls(mean, std if std > 1e-6 else 1.0)
 
     def scale(self, values: np.ndarray) -> np.ndarray:
@@ -106,6 +109,10 @@ class HouseholdData:
     @classmethod
     def from_frame(cls, frame: pd.DataFrame, split: Split) -> HouseholdData:
         stamps = pd.DatetimeIndex(frame["timestamp"])
+        if stamps[-1].date() < split.test_end:
+            raise ValueError(
+                f"the readings stop on {stamps[-1].date()}, before the end of the test period"
+            )
         periods = split.periods(stamps[0].date())
         train_end = pd.Timestamp(periods["train"][1]) + pd.Timedelta(days=1)
         scaler = Scaler.fit(frame.loc[np.asarray(stamps < train_end), "net_load_kw"].to_numpy())
