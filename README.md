@@ -195,8 +195,10 @@ one household, one model for all households together and the local work of a
 client in a federated round. It uses Adam on mini-batches and the absolute
 error on the scaled values (squared error and Huber loss can be chosen). With
 validation samples it stops when the validation loss no longer improves and
-keeps the weights of the best epoch. An optional FedProx term keeps the weights
-of a client near the shared model it received. A seed fixes the starting
+keeps the weights of the best epoch, or the weights it started with when no
+epoch was better. A network that starts from a naive forecast is therefore
+never returned worse on the validation samples than that forecast. An optional
+FedProx term keeps the weights of a client near the shared model it received. A seed fixes the starting
 weights and the order of the samples: on the same machine and with the same
 number of threads a run gives exactly the same weights again.
 

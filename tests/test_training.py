@@ -6,6 +6,7 @@ import torch
 
 from fedload.data.store import household_path
 from fedload.data.windows import INPUT_SIZE, OUTPUT_SIZE, HouseholdData
+from fedload.models import training
 from fedload.models.naive import median_7_days
 from fedload.models.network import NetworkConfig, build_model
 from fedload.models.training import (
@@ -109,6 +110,40 @@ def test_early_stopping_gives_back_the_weights_of_the_best_epoch():
     assert result.validation_loss[result.best_epoch - 1] == best
     assert result.validation_loss[-1] > best
     assert loss_of(model, *validation) == pytest.approx(best, rel=1e-6)
+
+
+def test_model_that_training_cannot_improve_keeps_its_starting_weights():
+    """A network that starts at a naive forecast never comes back worse than that forecast."""
+    rng = np.random.default_rng(6)
+    validation_inputs = rng.normal(size=(40, INPUT_SIZE)).astype(np.float32)
+    model = build_model(NetworkConfig(baseline="median_7_days"))
+    start = weights_of(model).clone()
+    # on the validation samples the naive forecast is exactly right, on the training
+    # samples the targets are noise
+    perfect = predict(model, validation_inputs)
+    inputs = rng.normal(size=(32, INPUT_SIZE)).astype(np.float32)
+    noise = rng.normal(size=(32, OUTPUT_SIZE)).astype(np.float32)
+
+    config = TrainConfig(epochs=50, patience=4, learning_rate=1e-2)
+    result = fit(model, inputs, noise, config, validation=(validation_inputs, perfect))
+
+    assert result.start_loss == 0.0
+    assert result.best_epoch == 0
+    assert result.epochs == 4  # stopped after ``patience`` epochs without improvement
+    assert min(result.validation_loss) > 0.0
+    assert torch.equal(weights_of(model), start)
+    np.testing.assert_array_equal(predict(model, validation_inputs), perfect)
+
+
+def test_validation_loss_before_training_is_recorded():
+    inputs, targets = make_problem(count=32)
+    validation = make_problem(count=32, seed=1)
+    model = build_model()
+    before = loss_of(model, *validation)
+    result = fit(model, inputs, targets, TrainConfig(epochs=3), validation=validation)
+    assert result.start_loss == before
+    assert result.best_epoch >= 1 and min(result.validation_loss) < before
+    assert fit(build_model(), inputs, targets, TrainConfig(epochs=1)).start_loss is None
 
 
 def test_validation_samples_are_not_trained_on():
@@ -223,8 +258,16 @@ def test_loss_that_is_not_a_number_stops_the_training():
     broken[3, 5] = np.nan
     with pytest.raises(FloatingPointError, match="training loss"):
         fit(build_model(), inputs, broken, TrainConfig(epochs=2))
-    with pytest.raises(FloatingPointError, match="validation loss"):
+    with pytest.raises(FloatingPointError, match="validation loss .* before training"):
         fit(build_model(), inputs, targets, TrainConfig(epochs=2), validation=(inputs, broken))
+
+
+def test_validation_loss_that_stops_being_a_number_stops_training(monkeypatch):
+    inputs, targets = make_problem(count=16)
+    losses = iter([1.0, 0.9, float("nan")])  # before training, after epoch 1, after epoch 2
+    monkeypatch.setattr(training, "loss_of", lambda *arguments: next(losses))
+    with pytest.raises(FloatingPointError, match="validation loss is not a number in epoch 2"):
+        fit(build_model(), inputs, targets, TrainConfig(epochs=5), validation=(inputs, targets))
 
 
 def test_samples_and_targets_must_belong_together():

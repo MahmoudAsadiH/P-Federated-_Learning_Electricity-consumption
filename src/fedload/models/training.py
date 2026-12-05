@@ -52,7 +52,10 @@ class TrainConfig:
 class TrainResult:
     train_loss: list[float] = field(default_factory=list)  # mean of every epoch
     validation_loss: list[float] = field(default_factory=list)  # after every epoch
-    best_epoch: int = 0  # the epoch whose weights the model has at the end, counted from 1
+    start_loss: float | None = None  # validation loss before training
+    # the epoch whose weights the model has at the end, counted from 1; 0 means that no
+    # epoch was better on the validation samples than the model was before training
+    best_epoch: int = 0
     seconds: float = 0.0
 
     @property
@@ -106,9 +109,11 @@ def fit(
     """Train ``model`` in place and return the loss of every epoch.
 
     With ``validation`` (inputs and targets) the loss on those samples is
-    measured after every epoch. Training stops when it has not improved for
-    ``config.patience`` epochs and the model gets the weights of its best epoch
-    back. Without validation samples all ``config.epochs`` epochs are run.
+    measured before training and after every epoch. Training stops when it has
+    not improved for ``config.patience`` epochs and the model gets its best
+    weights back. These can be the weights it started with: training never
+    returns a model that is worse on the validation samples than the one it
+    was given. Without validation samples all ``config.epochs`` epochs are run.
 
     Only weights with ``requires_grad`` are trained, so layers can be frozen
     before the call. With ``config.proximal_mu`` above 0 the FedProx term is
@@ -131,6 +136,11 @@ def fit(
     result = TrainResult()
     best_loss, best_state, waited = math.inf, None, 0
     started = time.perf_counter()
+    if validation is not None:
+        best_loss = result.start_loss = loss_of(model, *validation, config.loss)
+        if not math.isfinite(best_loss):
+            raise FloatingPointError("the validation loss is not a number before training")
+        best_state = copy.deepcopy(model.state_dict())
     generator_state = torch.get_rng_state()
     torch.manual_seed(config.seed)
     try:

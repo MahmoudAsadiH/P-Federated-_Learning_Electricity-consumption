@@ -25,11 +25,11 @@ def same_weights(first, second) -> bool:
 def test_local_model_is_trained_on_the_household_and_stops_on_its_validation_period(households):
     data = households[0]
     model, result = train_local(data, NetworkConfig(), SHORT)
-    assert 1 <= result.best_epoch <= result.epochs <= 3
+    assert 0 <= result.best_epoch <= result.epochs <= 3
     assert len(result.validation_loss) == result.epochs
-    # the model has the weights of the epoch with the lowest validation loss
+    # the model has the weights with the lowest validation loss, from before or during training
     validation = loss_of(model, data.inputs("validation"), data.targets("validation"))
-    assert validation == pytest.approx(min(result.validation_loss))
+    assert validation == pytest.approx(min(result.start_loss, *result.validation_loss))
     assert not model.training
 
 
@@ -70,7 +70,7 @@ def test_central_model_learns_from_every_household(households):
     assert not same_weights(everyone, without_first)
     # the validation loss is that of the validation samples of all households
     assert loss_of(everyone, *pooled(households, "validation")) == pytest.approx(
-        min(result.validation_loss)
+        min(result.start_loss, *result.validation_loss)
     )
 
 
