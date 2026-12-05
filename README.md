@@ -20,7 +20,7 @@ Work in progress. Done so far:
 
 - [x] project setup
 - [x] data pipeline
-- [ ] evaluation module and reference models (error measures and naive forecasts done)
+- [ ] evaluation module and reference models (error measures, naive forecasts, network and training loop done)
 - [ ] federated training (FedAvg, gossip, hybrid)
 - [ ] personalisation
 - [ ] experiments
@@ -177,6 +177,19 @@ The network can also start from a naive forecast. With the option `baseline`
 it predicts a correction on top of, for example, the median of the last 7 days.
 Its output layer then starts at zero, so an untrained network returns exactly
 that naive forecast.
+
+All variants share one training loop (`fedload.models.training`): the model of
+one household, one model for all households together and the local work of a
+client in a federated round. It uses Adam on mini-batches and the absolute
+error on the scaled values (squared error and Huber loss can be chosen). With
+validation samples it stops when the validation loss no longer improves and
+keeps the weights of the best epoch. An optional FedProx term keeps the weights
+of a client near the shared model it received. A seed fixes the starting
+weights and the order of the samples: on the same machine and with the same
+number of threads a run gives exactly the same weights again.
+
+Which network and which settings are used is decided on the 16 development
+households; that is the next step.
 
 ## Tests
 
