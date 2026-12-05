@@ -12,6 +12,7 @@ from fedload.data.sources import HOUSEHOLD_TYPES
 
 CONFIG_FILE = Path(__file__).resolve().parents[1] / "configs" / "data.yaml"
 PER_TYPE = 5
+EMPTY_HOUSE = 3  # household of the prepared dataset that stood empty for three weeks
 
 YEAR = 2024
 TIMEZONE = "Europe/Brussels"
@@ -25,13 +26,18 @@ def local_stamps(year: int = YEAR, timezone: str = TIMEZONE) -> pd.DatetimeIndex
     return real.tz_convert(timezone).tz_localize(None)
 
 
-def make_readings(household_ids, seed: int = 0, solar: bool = False) -> pd.DataFrame:
-    """Random but complete readings for a few households."""
+def make_readings(household_ids, seed: int = 0, solar: bool = False, empty=()) -> pd.DataFrame:
+    """Random but complete readings for a few households.
+
+    The households in ``empty`` use nothing for three weeks in February.
+    """
     rng = np.random.default_rng(seed)
     stamps = local_stamps()
     frames = []
     for household_id in household_ids:
         offtake = rng.uniform(0.0, 0.5, size=len(stamps)).astype(np.float32)
+        if household_id in empty:
+            offtake[(stamps >= "2024-02-05") & (stamps < "2024-02-26")] = 0.0
         injection = np.zeros(len(stamps), dtype=np.float32)
         if solar:
             injection = rng.uniform(0.0, 0.3, size=len(stamps)).astype(np.float32)
@@ -71,6 +77,7 @@ def prepared(tmp_path_factory):
 
     Returns the configuration that points to it and the overview of the chosen
     households (per type 2 for the federation, 1 new and 1 for development).
+    One household of the first type stood empty for a while and is left out.
     """
     root = tmp_path_factory.mktemp("data")
     config = replace(
@@ -83,7 +90,7 @@ def prepared(tmp_path_factory):
     readings_dir.mkdir(parents=True)
     for number, htype in enumerate(HOUSEHOLD_TYPES):
         ids = range(number * 300 + 1, number * 300 + PER_TYPE + 1)
-        frame = make_readings(ids, seed=number, solar=htype.solar)
+        frame = make_readings(ids, seed=number, solar=htype.solar, empty=[EMPTY_HOUSE])
         frame.to_parquet(readings_dir / f"{htype.key}.parquet", index=False)
     overview = prepare(config)
     return config, overview

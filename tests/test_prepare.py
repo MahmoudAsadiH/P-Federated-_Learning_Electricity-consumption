@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from conftest import PER_TYPE
+from conftest import EMPTY_HOUSE, PER_TYPE
 from fedload.data.grid import year_grid
 from fedload.data.prepare import prepare
 from fedload.data.store import household_path, read_household, read_overview
@@ -45,7 +45,22 @@ def test_quality_table_covers_all_households(prepared):
     config, _ = prepared
     quality = pd.read_csv(config.processed_dir / "quality.csv")
     assert len(quality) == 8 * PER_TYPE
-    assert quality["eligible"].all()
+    assert quality["household_id"].is_unique
+    assert quality.loc[quality["household_id"] != EMPTY_HOUSE, "eligible"].all()
+
+
+def test_household_that_breaks_a_rule_is_left_out(prepared):
+    config, overview = prepared
+    quality = pd.read_csv(config.processed_dir / "quality.csv").set_index("household_id")
+    assert not quality.loc[EMPTY_HOUSE, "eligible"]
+    assert "inactive_period" in quality.loc[EMPTY_HOUSE, "excluded_for"]
+    assert quality.loc[EMPTY_HOUSE, "longest_inactive_days"] == 21
+    assert EMPTY_HOUSE not in overview["household_id"].tolist()
+    assert not household_path(config.processed_dir, EMPTY_HOUSE).exists()
+    # the other four households of that type are all in use
+    same_type = quality.index[quality["type"] == quality.loc[EMPTY_HOUSE, "type"]]
+    chosen = set(overview["household_id"]) & set(same_type)
+    assert chosen == set(same_type) - {EMPTY_HOUSE}
 
 
 def test_files_of_an_earlier_run_are_removed(prepared):

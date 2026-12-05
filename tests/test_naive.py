@@ -1,8 +1,9 @@
 import numpy as np
+import pytest
 
 from fedload.data.store import household_path
 from fedload.data.windows import HouseholdData
-from fedload.evaluation.metrics import METRICS
+from fedload.evaluation.metrics import METRICS, household_metrics
 from fedload.experiments.naive import evaluate_naive
 from fedload.models.naive import NAIVE_FORECASTS, mean_7_days, median_7_days, week_ago, yesterday
 
@@ -58,3 +59,23 @@ def test_evaluate_naive_gives_one_row_per_household_and_forecast(prepared):
     # random data has no pattern: averaging 7 days is better than copying one day
     mean_mae = results.groupby("variant")["mae"].mean()
     assert mean_mae["mean_7_days"] < mean_mae["yesterday"]
+
+
+def test_evaluate_naive_uses_the_requested_period_and_the_training_scale(prepared):
+    config, overview = prepared
+    household_id = overview.loc[overview["role"] == "federation", "household_id"].iloc[0]
+    data = HouseholdData.from_file(household_path(config.processed_dir, household_id), config.split)
+
+    def weekly(period: str):
+        results = evaluate_naive(config, role="federation", period=period)
+        return results[results["variant"] == "week_ago"].set_index("household_id")
+
+    test, train = weekly("test"), weekly("train")
+    samples = data.samples["test"]
+    expected = household_metrics(samples.target, week_ago(samples.history), data.naive_scale)
+    for metric in METRICS:
+        assert test.loc[household_id, metric] == pytest.approx(expected[metric])
+    assert not np.allclose(test["mae"], train["mae"])
+    # the scale of the MASE is the error of this forecast in the training period
+    np.testing.assert_allclose(train["mase"], 1.0, rtol=1e-6)
+    assert not np.allclose(test["mase"], 1.0, rtol=1e-6)
