@@ -36,6 +36,15 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
+PyTorch is one of the dependencies. On Linux `pip` installs the build with GPU
+support by default, which takes several GB. The models of this project are
+small and train on a CPU. To get the CPU build, install PyTorch first:
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -e ".[dev]"
+```
+
 ## Data
 
 The project uses the Fluvius open dataset with quarter-hour values of 2,400
@@ -154,6 +163,20 @@ week earlier" there: that forecast scores 1.19 itself in the test period, from
 0.76 for homes with only solar panels (winter is their easy season) to 1.60 for
 homes with a heat pump and an electric vehicle. Forecasts are compared with the
 naive forecasts on the same days, not with the value 1.
+
+## Model
+
+The forecasting model is a small multilayer perceptron
+(`fedload.models.network`): 683 inputs (the 672 scaled quarter-hour values of
+the last 7 days and 11 calendar features), hidden layers with ReLU and 96
+outputs, one for every quarter-hour of the next day. With one hidden layer of
+128 units it has 99,936 weights (0.4 MB). In federated training these weights
+are what a client and the server send to each other.
+
+The network can also start from a naive forecast. With the option `baseline`
+it predicts a correction on top of, for example, the median of the last 7 days.
+Its output layer then starts at zero, so an untrained network returns exactly
+that naive forecast.
 
 ## Tests
 
