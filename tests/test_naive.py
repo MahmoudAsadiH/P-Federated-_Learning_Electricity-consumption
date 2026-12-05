@@ -43,8 +43,8 @@ def test_naive_scale_is_the_weekly_naive_error_in_the_training_period(prepared):
     household_id = overview["household_id"].iloc[0]
     data = HouseholdData.from_file(household_path(config.processed_dir, household_id), config.split)
     train = data.samples["train"]
-    expected = np.abs(train.target - week_ago(train.history)).mean()
-    assert data.naive_scale == np.float32(expected)
+    expected = np.abs(train.target.astype(np.float64) - week_ago(train.history)).mean()
+    assert data.naive_scale == pytest.approx(expected, rel=1e-12)
     assert data.naive_scale > 0
 
 

@@ -130,7 +130,9 @@ class HouseholdData:
         This is the number the MASE divides by.
         """
         train = self.samples["train"]
-        return float(np.abs(train.target - train.history[:, :QUARTERS_PER_DAY]).mean())
+        week_ago = train.history[:, :QUARTERS_PER_DAY]
+        # in double precision, so that the result does not depend on how numpy sums float32
+        return float(np.abs(train.target.astype(np.float64) - week_ago).mean())
 
     def inputs(self, period: str) -> np.ndarray:
         """Model input: scaled history followed by the calendar features."""
