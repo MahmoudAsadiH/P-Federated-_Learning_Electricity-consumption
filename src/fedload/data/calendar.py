@@ -25,12 +25,14 @@ PUBLIC_HOLIDAYS = {
     ),
 }
 
-# School holidays in Flanders (first and last day).
+# School holidays in Flanders (first and last day), together with the Friday
+# after Ascension Day, on which all schools are closed as well.
 SCHOOL_HOLIDAYS = {
     2024: (
         ("2024-01-01", "2024-01-07"),  # Christmas holiday 2023-2024
         ("2024-02-12", "2024-02-18"),  # spring half-term
         ("2024-04-01", "2024-04-14"),  # Easter holiday
+        ("2024-05-10", "2024-05-10"),  # day after Ascension Day
         ("2024-07-01", "2024-08-31"),  # summer holiday
         ("2024-10-28", "2024-11-03"),  # autumn half-term
         ("2024-12-23", "2024-12-31"),  # Christmas holiday 2024-2025

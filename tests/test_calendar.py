@@ -28,10 +28,35 @@ def test_shape_and_weekday():
 
 def test_public_holidays_of_2024():
     holidays = YEAR_DAYS[is_public_holiday(YEAR_DAYS)]
-    assert len(holidays) == 10
-    for day in ("2024-04-01", "2024-05-09", "2024-11-01", "2024-11-11", "2024-12-25"):
-        assert pd.Timestamp(day) in holidays
-    assert pd.Timestamp("2024-12-26") not in holidays
+    assert [str(day.date()) for day in holidays] == [
+        "2024-01-01",  # New Year
+        "2024-04-01",  # Easter Monday
+        "2024-05-01",  # Labour Day
+        "2024-05-09",  # Ascension Day
+        "2024-05-20",  # Whit Monday
+        "2024-07-21",  # National Day
+        "2024-08-15",  # Assumption
+        "2024-11-01",  # All Saints
+        "2024-11-11",  # Armistice Day
+        "2024-12-25",  # Christmas
+    ]
+
+
+def test_school_holidays_of_2024():
+    periods = [
+        ("2024-01-01", "2024-01-07"),  # end of the Christmas holiday
+        ("2024-02-12", "2024-02-18"),
+        ("2024-04-01", "2024-04-14"),
+        ("2024-05-10", "2024-05-10"),  # Friday after Ascension Day
+        ("2024-07-01", "2024-08-31"),
+        ("2024-10-28", "2024-11-03"),
+        ("2024-12-23", "2024-12-31"),
+    ]
+    expected = pd.DatetimeIndex([])
+    for first, last in periods:
+        expected = expected.union(pd.date_range(first, last, freq="D"))
+    assert len(expected) == 107
+    assert YEAR_DAYS[is_school_holiday(YEAR_DAYS)].equals(expected)
 
 
 def test_school_holidays_in_the_test_period():
@@ -40,8 +65,6 @@ def test_school_holidays_in_the_test_period():
     # the Christmas holiday starts on Monday 23 December
     assert holiday.sum() == 9
     assert not holiday[days < pd.Timestamp("2024-12-23")].any()
-    assert is_school_holiday(pd.DatetimeIndex(["2024-07-15", "2024-10-30"])).all()
-    assert not is_school_holiday(pd.DatetimeIndex(["2024-09-02", "2024-10-25"])).any()
 
 
 def test_end_of_the_year_is_close_to_its_start():
