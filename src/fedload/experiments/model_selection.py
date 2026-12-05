@@ -3,21 +3,26 @@
 python -m fedload.experiments.model_selection --workers 4
 
 The development households take no part in the federation. A setting (a
-network with the way it is trained) is tried in two ways: one model per
+network with the way it is trained) is trained in two ways: one model per
 household ("local") and one model for all development households together
 ("central"). Each is trained with three seeds and judged by the MAE in the
-validation period, as the mean over the households. The test period of these
-households is reported as a check and is not used for any choice.
+validation period. The test period of these households is reported as a check
+and is not used for any choice.
+
+One network is chosen for both ways of training, because the experiments
+compare ways of training and not networks. Only the learning rate is chosen
+for each way separately.
 
 The search goes step by step. A step tries a list of candidates for one part
 of the setting, every candidate with a few learning rates, and keeps one
-candidate before the next step starts. Local and central training each follow
-their own path through the steps.
+candidate before the next step starts. The error of a candidate is the mean of
+the two ways of training, each with its best learning rate.
 
-Which candidate is kept: the one with the lowest validation MAE, unless a
-simpler one is not clearly worse. The candidates of a step are listed from
-simple to complex, and "clearly better" means that each of the three seeds of
-one candidate gives a lower error than each of the three seeds of the other.
+Which candidate is kept: the one with the lowest error, unless a simpler one
+is not clearly worse. The candidates of a step are listed from simple to
+complex. "Clearly better" is decided household by household with the Wilcoxon
+signed-rank test, the test of the experiments. A candidate can also be there as
+a reference only: it is trained and reported, but never kept.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from scipy.stats import wilcoxon
 
 from fedload.config import DEFAULT_DATA_CONFIG, DataConfig, load_data_config
 from fedload.data.calendar import CALENDAR_FEATURES
@@ -51,9 +57,10 @@ from fedload.models.training import TrainConfig
 
 MODES = ("local", "central")
 SEEDS = (0, 1, 2)
-LEARNING_RATES = (1e-4, 3e-4, 1e-3, 3e-3)
+LEARNING_RATES = (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)
 PERIODS = ("validation", "test")
 REFERENCE = "median_7_days"  # the naive forecast that the models are compared with
+LEVEL = 0.05  # of the Wilcoxon signed-rank test, two-sided
 
 
 def columns_of(setting: Setting) -> dict:
@@ -77,6 +84,14 @@ class Step:
     name: str
     candidates: Mapping[str, Mapping]  # label -> changed fields, listed from simple to complex
     simplest_first: bool = True  # keep a simpler candidate unless the best one is clearly better
+    reference: tuple[str, ...] = ()  # candidates that are only there to compare with, never kept
+
+    def __post_init__(self) -> None:
+        unknown = set(self.reference) - set(self.candidates)
+        if unknown:
+            raise ValueError(f"step {self.name!r} has no candidates {sorted(unknown)}")
+        if len(set(self.reference)) >= len(self.candidates):
+            raise ValueError(f"step {self.name!r} needs a candidate that can be kept")
 
 
 YEAR = ("year_sin", "year_cos")
@@ -115,6 +130,8 @@ STEPS = (
             "LSTM by day 64": {"kind": "lstm_days", "hidden": (64,)},
             "LSTM by hour 64": {"kind": "lstm_hours", "hidden": (64,)},
         },
+        # fine-tuning of the output layer alone needs a layer before it
+        reference=("linear",),
     ),
     Step(
         "calendar features",
@@ -124,6 +141,8 @@ STEPS = (
             "weekday, public and school holiday": {"drop_features": YEAR},
             "all (with the time of the year)": {"drop_features": ()},
         },
+        # the calendar features are inputs of the model in the project plan
+        reference=("none",),
     ),
     Step(
         "regularisation",
@@ -143,21 +162,46 @@ def has_dropout_layers(network: NetworkConfig) -> bool:
     return network.kind != "mlp" or bool(network.hidden)
 
 
+def wilcoxon_p(first: Sequence[float], second: Sequence[float]) -> float:
+    """One-sided p-value of the Wilcoxon signed-rank test that ``first`` is lower.
+
+    ``first`` and ``second`` have one error per household, in the same order.
+    Households with the same error for both say nothing about the difference
+    and are left out; when no household is left the p-value is 1.
+    """
+    if len(first) != len(second):
+        raise ValueError("both need one error per household")
+    difference = np.asarray(second, dtype=float) - np.asarray(first, dtype=float)
+    difference = difference[difference != 0]
+    if len(difference) == 0:
+        return 1.0
+    return float(wilcoxon(difference, alternative="greater").pvalue)
+
+
 def clearly_better(first: Sequence[float], second: Sequence[float]) -> bool:
-    """Every seed of ``first`` gives a lower error than every seed of ``second``."""
-    return max(first) < min(second)
+    """The errors of ``first`` are lower than those of ``second``, household by household.
+
+    The one-sided test at half the level is the two-sided test at the level
+    with the difference in favour of ``first``.
+    """
+    return wilcoxon_p(first, second) < LEVEL / 2
+
+
+def lowest(scores: Mapping[str, Sequence[float]]) -> str:
+    """The candidate with the lowest mean error; the first one when several are equal."""
+    if not scores:
+        raise ValueError("there is no candidate to choose from")
+    return min(scores, key=lambda label: float(np.mean(scores[label])))
 
 
 def choose(scores: Mapping[str, Sequence[float]], simplest_first: bool = True) -> str:
-    """The candidate to keep, from the errors of its seeds.
+    """The candidate to keep, from its errors per household.
 
     ``scores`` lists the candidates from simple to complex. The best candidate
     has the lowest mean error. With ``simplest_first`` the first candidate that
     the best one does not clearly beat is kept instead.
     """
-    if not scores:
-        raise ValueError("there is no candidate to choose from")
-    best = min(scores, key=lambda label: float(np.mean(scores[label])))
+    best = lowest(scores)
     if simplest_first:
         for label, values in scores.items():
             if label == best or not clearly_better(scores[best], values):
@@ -275,36 +319,43 @@ def search(
     modes: Sequence[str] = MODES,
     seeds: Sequence[int] = SEEDS,
     learning_rates: Sequence[float] = LEARNING_RATES,
-) -> tuple[pd.DataFrame, dict[str, Setting]]:
-    """Go through the steps for every way of training.
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Setting]]:
+    """Go through the steps and keep one candidate in each.
 
     ``train`` trains a list of (setting, mode, seed) and returns the rows of
     ``train_and_score`` for each. ``reference`` has the MAE of the naive
     forecast to compare with: one row per household and period.
 
-    Returns a table with one row per step, mode, candidate and learning rate,
-    and the setting that is kept for every mode after the last step.
+    Returns
+    - a table with one row per step, candidate, way of training and learning rate
+    - a table with one row per step and candidate: its errors with the best
+      learning rate of every way of training, and whether it is kept
+    - the setting that is kept after the last step for every way of training;
+      these differ in the learning rate only
     """
     naive = reference.set_index(["period", "household_id"])["mae"]
-    current = {mode: start for mode in modes}
-    summary = []
+    current = start
+    rates = {mode: start.training.learning_rate for mode in modes}
+    summary, choices = [], []
     for step in steps:
-        tried: dict[tuple[str, str, float], Setting] = {}
-        for mode in modes:
-            for label, changes in step.candidates.items():
-                if changes.get("dropout") and not has_dropout_layers(current[mode].network):
-                    continue
-                for rate in learning_rates:
-                    setting = current[mode].changed(**changes, learning_rate=rate)
-                    tried[mode, label, rate] = setting
-        tasks = [(setting, mode, seed) for (mode, _, _), setting in tried.items() for seed in seeds]
+        tried: dict[tuple[str, float], Setting] = {}
+        for label, changes in step.candidates.items():
+            if changes.get("dropout") and not has_dropout_layers(current.network):
+                continue
+            for rate in learning_rates:
+                tried[label, rate] = current.changed(**changes, learning_rate=rate)
+        tasks = [
+            (setting, mode, seed) for setting in tried.values() for mode in modes for seed in seeds
+        ]
         trained = train(tasks)
 
-        for mode in modes:
-            rows = []
-            for (tried_mode, label, rate), setting in tried.items():
-                if tried_mode != mode:
-                    continue
+        weights = {
+            label: count_parameters(build_model(setting.network))
+            for (label, _), setting in tried.items()
+        }
+        rows = []
+        for (label, rate), setting in tried.items():
+            for mode in modes:
                 per_seed = {seed: pd.DataFrame(trained[setting, mode, seed]) for seed in seeds}
                 rows.append(
                     {
@@ -312,21 +363,54 @@ def search(
                         "mode": mode,
                         "candidate": label,
                         "learning_rate": rate,
-                        "weights": count_parameters(build_model(setting.network)),
+                        "weights": weights[label],
                         **summarise(per_seed, naive),
                         "setting": setting,
                     }
                 )
-            table = pd.DataFrame(rows)
-            # every candidate is judged by its best learning rate
-            best_rate = table.loc[table.groupby("candidate", sort=False)["validation_mae"].idxmin()]
-            scores = dict(zip(best_rate["candidate"], best_rate["seed_scores"], strict=True))
-            kept = choose(scores, step.simplest_first)
-            table["best_rate"] = table.index.isin(best_rate.index)
-            table["kept"] = table["best_rate"] & (table["candidate"] == kept)
-            current[mode] = table.loc[table["kept"], "setting"].item()
-            summary.append(table)
-    return pd.concat(summary, ignore_index=True), current
+        table = pd.DataFrame(rows)
+        # every way of training uses the learning rate that is best for the candidate
+        groups = table.groupby(["candidate", "mode"], sort=False)
+        best_rate = table.loc[groups["validation_mae"].idxmin()]
+        table["best_rate"] = table.index.isin(best_rate.index)
+
+        # the error of a candidate per household: the mean of the ways of training
+        scores, lines = {}, {}
+        for label, part in best_rate.groupby("candidate", sort=False):
+            part = part.set_index("mode")
+            per_household = pd.concat(list(part["household_scores"]), axis=1)
+            if per_household.isna().any(axis=None):
+                raise ValueError("the ways of training do not have the same households")
+            scores[label] = per_household.mean(axis=1)
+            line = {"step": step.name, "candidate": label, "weights": part["weights"].iloc[0]}
+            for mode in modes:
+                line[f"{mode}_learning_rate"] = part.loc[mode, "learning_rate"]
+                for period in PERIODS:
+                    line[f"{mode}_{period}_mae"] = part.loc[mode, f"{period}_mae"]
+                line[f"{mode}_test_better"] = part.loc[mode, "test_better"]
+            for period in PERIODS:
+                line[f"{period}_mae"] = float(part[f"{period}_mae"].mean())
+            lines[label] = line
+
+        selectable = {
+            label: values for label, values in scores.items() if label not in step.reference
+        }
+        best = lowest(selectable)
+        kept = choose(selectable, step.simplest_first)
+        for label, line in lines.items():
+            # of the test that the best candidate has a lower error than this one
+            line["p_value"] = np.nan if label == best else wilcoxon_p(scores[best], scores[label])
+            line["reference"] = label in step.reference
+            line["kept"] = label == kept
+            choices.append(line)
+
+        table["kept"] = table["best_rate"] & (table["candidate"] == kept)
+        kept_rows = table[table["kept"]].set_index("mode")
+        current = kept_rows["setting"].iloc[0]
+        rates = {mode: float(kept_rows.loc[mode, "learning_rate"]) for mode in modes}
+        summary.append(table)
+    settings = {mode: current.changed(learning_rate=rates[mode]) for mode in modes}
+    return pd.concat(summary, ignore_index=True), pd.DataFrame(choices), settings
 
 
 def summarise(per_seed: Mapping[int, pd.DataFrame], naive: pd.Series) -> dict:
@@ -338,7 +422,8 @@ def summarise(per_seed: Mapping[int, pd.DataFrame], naive: pd.Series) -> dict:
     The MAE of a period is the mean over the households, then over the seeds;
     ``_min`` and ``_max`` are the lowest and the highest seed. ``_better`` is
     the part of the households whose MAE (mean over the seeds) is lower than
-    that of the reference forecast.
+    that of the reference forecast. ``household_scores`` is the MAE in the
+    validation period per household (mean over the seeds).
     """
     rows = pd.concat(per_seed, names=["seed"]).reset_index(level="seed")
     mae = rows.pivot(index=["period", "household_id"], columns="seed", values="mae")
@@ -356,34 +441,61 @@ def summarise(per_seed: Mapping[int, pd.DataFrame], naive: pd.Series) -> dict:
     validation = rows[rows["period"] == "validation"]
     result["epochs"] = float(validation["epochs"].mean())
     result["seconds"] = float(validation.groupby("seed")["seconds"].first().mean())
-    result["seed_scores"] = tuple(float(value) for value in mae.loc["validation"].mean(axis=0))
+    result["household_scores"] = mae.loc["validation"].mean(axis=1)
     return result
 
 
-HIDDEN_COLUMNS = ["setting", "seed_scores"]  # of the summary, not written to the file
+HIDDEN_COLUMNS = ["setting", "household_scores"]  # of the summary, not written to the file
 
 
-def report(summary: pd.DataFrame, naive: pd.DataFrame) -> str:
-    """The tables of the search as text: every candidate with its best learning rate."""
+def kept_errors(
+    trained: Mapping[Task, list[dict]], kept: Mapping[str, Setting], reference: pd.DataFrame
+) -> pd.DataFrame:
+    """The MAE of the kept settings next to that of the reference forecast.
+
+    One row per household and period; the column of a way of training has the
+    mean over the seeds that were trained.
+    """
+    index = ["household_id", "type", "period"]
+    naive = reference.set_index(index)["mae"]
+    columns = {"naive": naive}
+    for mode, setting in kept.items():
+        rows = pd.concat(
+            pd.DataFrame(rows)
+            for (task_setting, task_mode, _), rows in trained.items()
+            if task_setting == setting and task_mode == mode
+        )
+        columns[mode] = rows.groupby(index)["mae"].mean().reindex(naive.index)
+    return pd.DataFrame(columns).reset_index()
+
+
+def report(choices: pd.DataFrame, naive: pd.DataFrame, errors: pd.DataFrame | None = None) -> str:
+    """The tables of the search as text.
+
+    ``choices`` and ``errors`` are the tables of ``search`` and ``kept_errors``.
+    """
+
+    def table(frame: pd.DataFrame) -> str:
+        return frame.to_string(index=False, float_format="{:.4f}".format, na_rep="")
+
     lines = ["Naive forecasts, mean MAE over the households (kW):"]
-    table = naive.pivot_table(index="forecast", columns="period", values="mae", sort=False)
-    lines.append(table[list(PERIODS)].to_string(float_format="{:.4f}".format))
-    columns = [
-        "candidate",
-        "learning_rate",
-        "weights",
-        "validation_mae",
-        "validation_better",
-        "test_mae",
-        "test_better",
-        "epochs",
-        "seconds",
-        "kept",
-    ]
-    best = summary[summary["best_rate"]]
-    for (step, mode), table in best.groupby(["step", "mode"], sort=False):
-        lines.append(f"\n{step}, {mode} training:")
-        lines.append(table[columns].to_string(index=False, float_format="{:.4f}".format))
+    by_period = naive.pivot_table(index="forecast", columns="period", values="mae", sort=False)
+    lines.append(by_period[list(PERIODS)].to_string(float_format="{:.4f}".format))
+    for step, part in choices.groupby("step", sort=False):
+        lines.append(f"\n{step}:")
+        lines.append(table(part.drop(columns="step")))
+    if errors is not None:
+        forecasts = list(errors.columns.drop(["household_id", "type", "period"]))
+        for period in PERIODS:
+            part = errors[errors["period"] == period]
+            lines.append(f"\nKept settings, MAE per household type in the {period} period (kW):")
+            lines.append(table(part.groupby("type", sort=False)[forecasts].mean().reset_index()))
+            for mode in forecasts[1:]:
+                lower = int((part[mode] < part["naive"]).sum())
+                lines.append(
+                    f"{mode}: mean {part[mode].mean():.4f} against {part['naive'].mean():.4f} "
+                    f"for the naive forecast, lower for {lower} of {len(part)} households"
+                )
     return "\n".join(lines)
 
 
@@ -402,27 +514,36 @@ def main(argv: list[str] | None = None) -> None:
 
     trainer = Trainer(config, args.role, args.workers)
     try:
-        summary, kept = search(trainer, reference, STEPS, START, MODES, SEEDS, LEARNING_RATES)
+        summary, choices, kept = search(
+            trainer, reference, STEPS, START, MODES, SEEDS, LEARNING_RATES
+        )
     finally:
         trainer.close()
+    errors = kept_errors(trainer.done, kept, reference)
 
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    naive.to_csv(output / "naive.csv", index=False, float_format="%.5f")
-    summary.drop(columns=HIDDEN_COLUMNS).to_csv(
-        output / "summary.csv", index=False, float_format="%.5f"
-    )
+    numbers = {"index": False, "float_format": "%.5f"}
+    naive.to_csv(output / "naive.csv", **numbers)
+    summary.drop(columns=HIDDEN_COLUMNS).to_csv(output / "summary.csv", **numbers)
+    choices.to_csv(output / "choices.csv", **numbers)
+    errors.to_csv(output / "households.csv", **numbers)
     runs = [
         {"mode": mode, "seed": seed, **columns_of(setting), **row}
         for (setting, mode, seed), rows in trainer.done.items()
         for row in rows
     ]
-    pd.DataFrame(runs).to_csv(output / "runs.csv", index=False, float_format="%.5f")
+    pd.DataFrame(runs).to_csv(output / "runs.csv", **numbers)
     (output / "chosen.yaml").write_text(dump_settings(kept), encoding="utf-8")
-    record = {**environment(), "seeds": list(SEEDS), "learning_rates": list(LEARNING_RATES)}
+    record = {
+        **environment(),
+        "seeds": list(SEEDS),
+        "learning_rates": list(LEARNING_RATES),
+        "level": LEVEL,
+    }
     (output / "environment.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
-    print(report(summary, naive))
+    print(report(choices, naive, errors))
     print(f"\nwritten to {output}")
 
 
