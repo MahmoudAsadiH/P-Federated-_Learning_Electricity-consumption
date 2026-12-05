@@ -36,11 +36,15 @@ def r2(actual: np.ndarray, forecast: np.ndarray) -> float:
     """Part of the variation in the observed load that the forecast explains.
 
     1 is a perfect forecast, 0 is as good as always predicting the mean of the
-    period and a worse forecast gives a negative value.
+    period and a worse forecast gives a negative value. A constant load has no
+    variation to explain; the result is then NaN.
     """
     residual = float(np.sum((actual - forecast) ** 2))
     total = float(np.sum((actual - np.mean(actual)) ** 2))
-    return 1.0 - residual / total if total > 0 else float("nan")
+    # for a constant load only a rounding error is left in ``total``
+    if total <= 1e-12 * float(np.sum(np.square(actual))):
+        return float("nan")
+    return 1.0 - residual / total
 
 
 def peak_mae(actual: np.ndarray, forecast: np.ndarray) -> float:
