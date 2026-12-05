@@ -166,11 +166,34 @@ def test_model_without_trainable_weights_is_refused():
 def test_network_that_starts_at_the_naive_forecast_still_learns():
     inputs, targets = make_problem()
     model = build_model(NetworkConfig(baseline="median_7_days"))
-    body_before = model.body[0].weight.detach().clone()
+    body_before = model.body.layers[0].weight.detach().clone()
     result = fit(model, inputs, targets, TrainConfig(epochs=20))
     assert result.train_loss[-1] < 0.7 * result.train_loss[0]
-    assert not torch.equal(model.body[0].weight, body_before)
+    assert not torch.equal(model.body.layers[0].weight, body_before)
     assert model.head.weight.abs().sum() > 0
+
+
+@pytest.mark.parametrize(
+    "network",
+    [
+        NetworkConfig(kind="lstm_hours", hidden=(16,)),
+        NetworkConfig(kind="lstm_days", hidden=(16,)),
+        NetworkConfig(kind="cnn", hidden=(8, 4)),
+    ],
+    ids=["lstm_hours", "lstm_days", "cnn"],
+)
+def test_other_kinds_of_network_train_and_repeat_with_the_seed(network):
+    inputs, targets = make_problem(count=64)
+    settings = TrainConfig(epochs=8, learning_rate=3e-3, seed=4)
+    model = build_model(network, seed=4)
+    before = loss_of(model, inputs, targets)
+    result = fit(model, inputs, targets, settings)
+    assert result.train_loss[-1] < result.train_loss[0]
+    assert loss_of(model, inputs, targets) < before
+
+    again = build_model(network, seed=4)
+    fit(again, inputs, targets, settings)
+    assert torch.equal(weights_of(model), weights_of(again))
 
 
 def test_predict_gives_an_array_and_keeps_the_mode_of_the_model():

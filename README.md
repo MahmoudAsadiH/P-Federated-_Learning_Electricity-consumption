@@ -166,14 +166,25 @@ naive forecasts on the same days, not with the value 1.
 
 ## Model
 
-The forecasting model is a small multilayer perceptron
-(`fedload.models.network`): 683 inputs (the 672 scaled quarter-hour values of
-the last 7 days and 11 calendar features), hidden layers with ReLU and 96
-outputs, one for every quarter-hour of the next day. With one hidden layer of
-128 units it has 99,936 weights (0.4 MB). In federated training these weights
-are what a client and the server send to each other.
+`fedload.models.network` holds the networks that are compared. All of them get
+683 inputs (the 672 scaled quarter-hour values of the last 7 days and 11
+calendar features) and return 96 values, one for every quarter-hour of the next
+day.
 
-The network can also start from a naive forecast. With the option `baseline`
+| Kind | How it reads the 7 days |
+|---|---|
+| `mlp` | hidden layers that get all inputs at once; without hidden layers it is a linear model |
+| `lstm_hours` | an LSTM that reads the week hour by hour (168 steps of 4 values) |
+| `lstm_days` | an LSTM that reads the week day by day (7 steps of 96 values) |
+| `cnn` | convolutions along the day, with the 7 days as channels |
+
+Every network ends in one output layer that can be trained on its own, which
+is used later to fine-tune a shared model for one household. All networks are
+small: a dense network with one hidden layer of 128 units has 99,936 weights
+(0.4 MB). In federated training these weights are what a client and the server
+send to each other.
+
+A network can also start from a naive forecast. With the option `baseline`
 it predicts a correction on top of, for example, the median of the last 7 days.
 Its output layer then starts at zero, so an untrained network returns exactly
 that naive forecast. With the option `drop_features` calendar features can be
