@@ -2,9 +2,11 @@
 
 The type of a household (solar panels, heat pump, electric vehicle) is one fixed
 label for the whole year, but the readings do not always agree with it. Some
-homes get their solar panels during the year, a few inject without a solar
-label and some houses stand empty for weeks. These households are left out,
-because their series does not show one household type for the whole year.
+homes with a solar label have months without any injection (panels added,
+removed or out of use during the year, or a very small installation), a few
+inject without a solar label and some houses stand empty for weeks. These
+households are left out, because their series does not show one household type
+for the whole year.
 
 An empty house with solar panels cannot be recognised this way: its panels keep
 injecting, so its days never look inactive.

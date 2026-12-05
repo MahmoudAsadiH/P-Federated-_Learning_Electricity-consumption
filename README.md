@@ -50,6 +50,9 @@ fedload-data ingest     # CSV -> parquet, one file per household type
 fedload-data prepare    # check and choose households, one parquet file per household
 ```
 
+Run the commands from the root of the repository: the paths in
+`configs/data.yaml` are relative to it.
+
 Things to know about the raw files:
 
 - Offtake and injection are given in kWh per quarter-hour. Net load in kW is
@@ -67,7 +70,7 @@ whose readings do not show one household type for the whole year:
 
 | Rule | Limit | Households |
 |---|---|---|
-| Solar home that does not inject in every month (panels installed during the year) | fewer than 12 months | 14 |
+| Home with solar label that has a month without any injection (panels added, removed or out of use during the year, or a very small installation) | fewer than 12 months with injection | 14 |
 | Home without solar label that injects | more than 0 kWh | 3 |
 | House hardly used | less than 500 kWh offtake in the year | 5 |
 | House empty | 14 days in a row below 0.2 kWh | 15 |
@@ -91,9 +94,10 @@ written to `data/processed/`:
 
 One sample is one day. The input is the net load of the 7 days before (672
 values) together with calendar features of the day itself: weekday, Belgian
-public holiday, Flemish school holiday and the time of the year. The target is
-the net load of that day (96 values). The period of a sample follows from its
-day; its history may reach back into the period before.
+public holiday, Flemish school holiday (with the school-free Friday after
+Ascension Day) and the time of the year. The target is the net load of that day
+(96 values). The period of a sample follows from its day; its history may reach
+back into the period before.
 
 | Period | Days that are forecast | Samples per household |
 |---|---|---|
@@ -115,7 +119,7 @@ MAPE are not used.
 |---|---|
 | MAE | mean absolute error |
 | RMSE | root mean squared error |
-| MASE | MAE divided by the MAE that "the same quarter-hour one week earlier" had in the training period of the household; below 1 is better than that naive forecast |
+| MASE | MAE divided by the MAE that "the same quarter-hour one week earlier" had in the training period of the household; below 1 means a lower error than that naive forecast had on the training data |
 | R2 | part of the variation in the observed load that the forecast explains |
 | peak error | mean absolute error of the highest value of the day |
 
@@ -138,8 +142,18 @@ Mean over the 160 federation households, test period (15 November - 31 December 
 | median of the last 7 days | 0.515 | 0.947 | 0.896 | 0.093 | 1.396 |
 
 The median of the last 7 days has the lowest MAE for 148 of the 160 households
-and is the naive forecast the learned models have to beat. Averaging over a
-week lowers MAE and RMSE but flattens the peaks, which shows in the peak error.
+and is the naive forecast the learned models have to beat on MAE. It is not the
+strongest one on every measure: the mean of the last 7 days has the lowest RMSE
+and the highest R2 for 135 households, and "yesterday" and "one week earlier"
+have the lowest peak error, because averaging over a week flattens the peaks.
+Learned models are therefore compared with all four.
+
+The MASE looks back at the training period (January - September). A value
+below 1 in the test period does not by itself mean that a forecast beats "one
+week earlier" there: that forecast scores 1.19 itself in the test period, from
+0.76 for homes with only solar panels (winter is their easy season) to 1.60 for
+homes with a heat pump and an electric vehicle. Forecasts are compared with the
+naive forecasts on the same days, not with the value 1.
 
 ## Tests
 
@@ -147,6 +161,7 @@ week lowers MAE and RMSE but flattens the peaks, which shows in the peak error.
 pytest
 ```
 
-The tests in `tests/test_dataset.py` check the prepared dataset itself (number
-of households per type and role, 35,136 values per household, no gaps or
-duplicates). They are skipped as long as `fedload-data prepare` has not run.
+The tests in `tests/test_dataset.py` check the prepared dataset itself: the
+number of households per type and role, 35,136 values per household, every
+value against the reading it was made from, the exclusion rules and the split.
+They are skipped as long as `fedload-data prepare` has not run.
