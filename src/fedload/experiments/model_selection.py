@@ -61,6 +61,7 @@ LEARNING_RATES = (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)
 PERIODS = ("validation", "test")
 REFERENCE = "median_7_days"  # the naive forecast that the models are compared with
 LEVEL = 0.05  # of the Wilcoxon signed-rank test, two-sided
+TOLERANCE = 1e-6  # kW; two errors that differ less are the same forecast, apart from rounding
 
 
 def columns_of(setting: Setting) -> dict:
@@ -422,8 +423,10 @@ def summarise(per_seed: Mapping[int, pd.DataFrame], naive: pd.Series) -> dict:
     The MAE of a period is the mean over the households, then over the seeds;
     ``_min`` and ``_max`` are the lowest and the highest seed. ``_better`` is
     the part of the households whose MAE (mean over the seeds) is lower than
-    that of the reference forecast. ``household_scores`` is the MAE in the
-    validation period per household (mean over the seeds).
+    that of the reference forecast. A model that did not move away from the
+    naive forecast it starts from has the same error and does not count.
+    ``household_scores`` is the MAE in the validation period per household
+    (mean over the seeds).
     """
     rows = pd.concat(per_seed, names=["seed"]).reset_index(level="seed")
     mae = rows.pivot(index=["period", "household_id"], columns="seed", values="mae")
@@ -437,7 +440,7 @@ def summarise(per_seed: Mapping[int, pd.DataFrame], naive: pd.Series) -> dict:
         reference = naive.loc[period].reindex(by_household.index)
         if reference.isna().any():
             raise ValueError("the reference forecast is missing for some households")
-        result[f"{period}_better"] = float((by_household < reference).mean())
+        result[f"{period}_better"] = float((by_household < reference - TOLERANCE).mean())
     validation = rows[rows["period"] == "validation"]
     result["epochs"] = float(validation["epochs"].mean())
     result["seconds"] = float(validation.groupby("seed")["seconds"].first().mean())
@@ -491,10 +494,13 @@ def report(choices: pd.DataFrame, naive: pd.DataFrame, errors: pd.DataFrame | No
             lines.append(f"\nKept settings, MAE per household type in the {period} period (kW):")
             lines.append(table(part.groupby("type", sort=False)[forecasts].mean().reset_index()))
             for mode in forecasts[1:]:
-                lower = int((part[mode] < part["naive"]).sum())
+                difference = part[mode] - part["naive"]
+                lower = int((difference < -TOLERANCE).sum())
+                same = int((difference.abs() <= TOLERANCE).sum())
                 lines.append(
-                    f"{mode}: mean {part[mode].mean():.4f} against {part['naive'].mean():.4f} "
-                    f"for the naive forecast, lower for {lower} of {len(part)} households"
+                    f"{mode}: mean {part[mode].mean():.4f} against {part['naive'].mean():.4f} for "
+                    f"the naive forecast, lower for {lower} and the same for {same} "
+                    f"of {len(part)} households"
                 )
     return "\n".join(lines)
 

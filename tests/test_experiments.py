@@ -58,4 +58,4 @@ def test_environment_names_the_versions_and_the_threads():
     assert record["torch"] == torch.__version__
     assert record["numpy"] == np.__version__
     assert record["threads"] == torch.get_num_threads()
-    assert {"python", "pandas", "machine", "system"} <= set(record)
+    assert {"python", "pandas", "scipy", "machine", "system"} <= set(record)

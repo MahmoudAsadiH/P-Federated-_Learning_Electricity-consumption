@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+import scipy
 import torch
 from torch import nn
 
@@ -59,6 +60,7 @@ def environment() -> dict[str, str | int]:
         "torch": torch.__version__,
         "numpy": np.__version__,
         "pandas": pd.__version__,
+        "scipy": scipy.__version__,
         "machine": platform.machine(),
         "system": platform.system(),
         "threads": torch.get_num_threads(),

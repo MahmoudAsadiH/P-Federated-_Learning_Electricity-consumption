@@ -321,6 +321,20 @@ def test_summary_of_a_setting_over_its_seeds():
     assert numbers["household_scores"].to_dict() == pytest.approx({1: 0.80, 2: 0.50})
 
 
+def test_model_that_stayed_the_naive_forecast_is_not_counted_as_better():
+    naive = NAIVE.copy()
+    # household 1 differs from the naive forecast by rounding only, household 2 is really lower
+    per_seed = {
+        0: seed_table(
+            validation=(naive["validation", 1] - 1e-7, naive["validation", 2] - 1e-4),
+            test=(naive["test", 1] + 1e-7, naive["test", 2] - 1e-4),
+        )
+    }
+    numbers = summarise(per_seed, naive)
+    assert numbers["validation_better"] == 0.5
+    assert numbers["test_better"] == 0.5
+
+
 def test_summary_needs_the_reference_for_every_household():
     per_seed = {0: seed_table(validation=(0.9, 0.5), test=(1.3, 0.5))}
     with pytest.raises(ValueError, match="missing"):
@@ -725,5 +739,18 @@ def test_report_shows_every_candidate_once(invented):
     text = report(choices, naive, kept_errors(train.done, kept, REFERENCE))
     assert "MAE per household type in the validation period" in text
     # local training lies below the reference of 1.9 for every household, central training above
-    assert text.count("local: mean") == 2 and "lower for 8 of 8 households" in text
-    assert text.count("central: mean") == 2 and "lower for 0 of 8 households" in text
+    assert text.count("local: mean") == 2
+    assert text.count("lower for 8 and the same for 0 of 8 households") == 2
+    assert text.count("central: mean") == 2
+    assert text.count("lower for 0 and the same for 0 of 8 households") == 2
+
+
+def test_report_counts_a_model_that_is_the_naive_forecast_as_the_same(invented):
+    _, _, choices, _ = invented
+    naive = REFERENCE.assign(forecast="median_7_days")
+    errors = REFERENCE.drop(columns="mae").assign(naive=1.9, local=1.9)
+    errors.loc[errors["household_id"] == 1, "local"] = 1.9 - 1e-7  # rounding
+    errors.loc[errors["household_id"] == 2, "local"] = 1.8
+    errors.loc[errors["household_id"] == 3, "local"] = 2.0
+    text = report(choices, naive, errors)
+    assert text.count("lower for 1 and the same for 6 of 8 households") == 2
