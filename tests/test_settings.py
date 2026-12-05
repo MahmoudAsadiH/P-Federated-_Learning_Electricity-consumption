@@ -1,12 +1,15 @@
 from dataclasses import replace
+from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 
-from fedload.models.network import NetworkConfig
-from fedload.models.settings import Setting, dump_settings, load_settings
+from fedload.models.network import NetworkConfig, build_model, count_parameters
+from fedload.models.settings import DEFAULT_MODEL_CONFIG, Setting, dump_settings, load_settings
 from fedload.models.training import TrainConfig
 
+ROOT = Path(__file__).resolve().parents[1]
 START = Setting(NetworkConfig(), TrainConfig())
 
 
@@ -61,3 +64,27 @@ def test_wrong_settings_file_is_refused(tmp_path, text):
     path.write_text(text)
     with pytest.raises((ValueError, TypeError)):
         load_settings(path)
+
+
+# ---------------------------------------------------------------- the settings of the project
+
+
+def test_settings_of_the_project_are_the_ones_the_model_search_kept():
+    settings = load_settings(ROOT / DEFAULT_MODEL_CONFIG)
+    results = ROOT / "results" / "model_selection"
+    assert settings == load_settings(results / "chosen.yaml")
+
+    # one network for both ways of training, only the learning rate differs
+    local, central = settings["local"], settings["central"]
+    assert local.network == central.network
+    assert replace(local.training, learning_rate=1.0) == replace(
+        central.training, learning_rate=1.0
+    )
+
+    # the files of the search say the same
+    choices = pd.read_csv(results / "choices.csv")
+    last = choices[choices["kept"]].iloc[-1]
+    assert last["local_learning_rate"] == pytest.approx(local.training.learning_rate)
+    assert last["central_learning_rate"] == pytest.approx(central.training.learning_rate)
+    assert last["weights"] == count_parameters(build_model(local.network))
+    assert (choices.groupby("step")["kept"].sum() == 1).all()

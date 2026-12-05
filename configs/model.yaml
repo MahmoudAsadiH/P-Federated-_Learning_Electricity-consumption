@@ -1,0 +1,43 @@
+# The network and the way it is trained, for a model per household (local) and
+# for one model on the samples of all households together (central).
+# Chosen on the 16 development households, see "Choosing the model" in the
+# README: python -m fedload.experiments.model_selection
+
+local:
+  network:
+    kind: mlp
+    hidden:
+    - 32
+    dropout: 0.0
+    baseline: median_7_days
+    drop_features:
+    - school_holiday
+    - year_sin
+    - year_cos
+  training:
+    epochs: 200
+    batch_size: 32
+    learning_rate: 0.003
+    weight_decay: 0.0001
+    loss: l1
+    patience: 10
+    proximal_mu: 0.0
+central:
+  network:
+    kind: mlp
+    hidden:
+    - 32
+    dropout: 0.0
+    baseline: median_7_days
+    drop_features:
+    - school_holiday
+    - year_sin
+    - year_cos
+  training:
+    epochs: 200
+    batch_size: 32
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    loss: l1
+    patience: 10
+    proximal_mu: 0.0

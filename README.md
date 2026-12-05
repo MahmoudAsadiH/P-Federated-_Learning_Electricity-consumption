@@ -20,7 +20,7 @@ Work in progress. Done so far:
 
 - [x] project setup
 - [x] data pipeline
-- [ ] evaluation module and reference models (error measures, naive forecasts, network and training loop done)
+- [ ] evaluation module and reference models (error measures, naive forecasts, network, training loop and choice of the model done; reference results on the 160 households to do)
 - [ ] federated training (FedAvg, gossip, hybrid)
 - [ ] personalisation
 - [ ] experiments
@@ -198,12 +198,233 @@ validation samples it stops when the validation loss no longer improves and
 keeps the weights of the best epoch, or the weights it started with when no
 epoch was better. A network that starts from a naive forecast is therefore
 never returned worse on the validation samples than that forecast. An optional
-FedProx term keeps the weights of a client near the shared model it received. A seed fixes the starting
-weights and the order of the samples: on the same machine and with the same
-number of threads a run gives exactly the same weights again.
+FedProx term keeps the weights of a client near the shared model it received.
+A seed fixes the starting weights and the order of the samples: on the same
+machine and with the same number of threads a run gives exactly the same
+weights again.
 
-Which network and which settings are used is decided on the 16 development
-households; that is the next step.
+`fedload.models.reference` trains the two reference models with this loop: a
+model per household on its own samples, and one model on the samples of all
+households together. Which network they use and how it is trained is in
+`configs/model.yaml`; the next section tells how these settings were chosen.
+
+## Choosing the model
+
+Which network is used and how it is trained was decided on the 16 development
+households (2 of every type). They take no part in the federation, so the 160
+federation households played no role in this choice.
+
+```bash
+python -m fedload.experiments.model_selection --workers 4
+```
+
+The run trains 6,375 small models in about 21 minutes on 4 CPU cores. Its
+tables are in `results/model_selection/` and the chosen settings in
+`configs/model.yaml`. The table with every single training (`runs.csv`, 3 MB)
+is written next to them by the command and is not in the repository.
+
+### How the choice is made
+
+- A setting (a network and the way it is trained) is trained in two ways: one
+  model per household (*local*) and one model on the samples of the 16
+  households together (*central*). Both are trained with 3 seeds.
+- A setting is judged by the MAE in the validation period (1 October - 14
+  November), as the mean over the households. The test period of the
+  development households is shown as a check and is not used for a choice.
+- One network is chosen for both ways of training, because the experiments
+  compare ways of training and not networks. The error of a candidate is the
+  mean of local and central training. Only the learning rate is chosen for
+  each way separately (0.0001, 0.0003, 0.001, 0.003 or 0.01).
+- The search has four steps. Every step keeps one candidate and the next step
+  builds on it. In the first step the candidate with the lowest error is
+  kept. In the other steps the candidates are listed from simple to complex,
+  and the one with the lowest error is kept unless a simpler one is not
+  clearly worse. "Clearly" is decided household by household with the
+  Wilcoxon signed-rank test over the 16 households, the test that is also
+  used in the experiments (two-sided, p < 0.05).
+- Two candidates are only there to compare with, because the project plan
+  rules them out: a linear model (fine-tuning of the output layer alone needs
+  a layer before it) and a network without calendar features (the plan names
+  them as inputs). They are trained and shown, but they cannot be kept.
+
+### Results
+
+The errors are the MAE in kW in the validation period: the mean over the 16
+households and the 3 seeds. *Local* and *Central* are the two ways of
+training, with the best learning rate between brackets. *Mean* is the mean of
+the two, on which the choice is made. *p* is the one-sided p-value of the test
+that the best candidate of the step has a lower error than the candidate of
+the row. Below 0.025 that candidate is clearly worse (this is the two-sided
+test at 0.05). *Test* is the same mean in the test period and only a check.
+The kept candidate is in bold.
+
+For comparison: the best naive forecast, the median of the last 7 days, has a
+MAE of 0.428 kW in the validation period and 0.484 kW in the test period on
+these households.
+
+**Step 1: what the network predicts and which loss it is trained with** (dense
+network with 128 units)
+
+| Candidate | Local | Central | Mean | p | Test |
+|---|---|---|---|---|---|
+| the day itself, absolute error | 0.4123 (0.003) | 0.4252 (0.0003) | 0.4188 | 0.012 | 0.5244 |
+| the day itself, Huber loss | 0.4334 (0.001) | 0.4423 (0.0001) | 0.4378 | 0.001 | 0.5249 |
+| the day itself, squared error | 0.4600 (0.001) | 0.4675 (0.0001) | 0.4638 | <0.001 | 0.5476 |
+| correction on the 7-day mean, absolute error | 0.4204 (0.001) | 0.4323 (0.0003) | 0.4263 | 0.009 | 0.5066 |
+| correction on the 7-day mean, Huber loss | 0.4264 (0.0001) | 0.4426 (0.0001) | 0.4345 | 0.003 | 0.5134 |
+| correction on the 7-day mean, squared error | 0.4373 (0.0001) | 0.4581 (0.0001) | 0.4476 | <0.001 | 0.5294 |
+| **correction on the 7-day median, absolute error** | 0.4011 (0.003) | 0.4158 (0.0001) | 0.4084 | best | 0.4702 |
+| correction on the 7-day median, Huber loss | 0.4168 (0.01) | 0.4312 (0.0001) | 0.4240 | <0.001 | 0.4902 |
+| correction on the 7-day median, squared error | 0.4376 (0.01) | 0.4572 (0.0001) | 0.4474 | <0.001 | 0.5200 |
+
+A correction on the median of the last 7 days, trained with the absolute
+error, is clearly better than the eight other combinations. It is also the
+only one of the nine that beats the naive median in the test period (0.470
+against 0.484 kW). A network that predicts the day itself does not: 0.52 kW
+at best.
+
+**Step 2: network**
+
+| Candidate | Weights | Local | Central | Mean | p | Test |
+|---|---|---|---|---|---|---|
+| linear (reference) | 65,664 | 0.4086 (0.0001) | 0.4202 (0.0001) | 0.4144 | 0.072 | 0.4703 |
+| **dense 32** | 25,056 | 0.4009 (0.003) | 0.4163 (0.0003) | 0.4086 | 0.530 | 0.4697 |
+| dense 64 | 50,016 | 0.4018 (0.003) | 0.4163 (0.0001) | 0.4091 | 0.410 | 0.4702 |
+| dense 128 | 99,936 | 0.4011 (0.003) | 0.4158 (0.0001) | 0.4084 | 0.334 | 0.4702 |
+| dense 256 | 199,776 | 0.4017 (0.003) | 0.4159 (0.0003) | 0.4088 | 0.264 | 0.4710 |
+| dense 128 + 64 | 102,048 | 0.4007 (0.001) | 0.4123 (0.001) | 0.4065 | best | 0.4631 |
+| convolutions 8 | 75,168 | 0.4124 (0.0001) | 0.4205 (0.0001) | 0.4165 | 0.009 | 0.4709 |
+| convolutions 16 + 8 | 76,104 | 0.4107 (0.0001) | 0.4162 (0.001) | 0.4135 | 0.217 | 0.4675 |
+| LSTM by day 64 | 48,768 | 0.4072 (0.01) | 0.4233 (0.001) | 0.4152 | 0.019 | 0.4743 |
+| LSTM by hour 64 | 25,216 | 0.4113 (0.003) | 0.4225 (0.0003) | 0.4169 | 0.033 | 0.4687 |
+
+The dense networks differ by less than 1%. The one with two hidden layers has
+the lowest error, but not clearly, so the smallest one stays. The networks
+with convolutions or an LSTM have a higher error than every dense network.
+The LSTM that reads the week hour by hour also needs 9 to 20 times the
+training time of the dense network with 32 units. The linear model shows what
+the hidden layer adds: 1.4% in the validation period and 0.1% in the test
+period. That is not a clear difference either (p = 0.072): without the rule
+that the network needs a hidden layer, the linear model would have been kept.
+
+**Step 3: calendar features** (next to the 7 days of net load)
+
+| Candidate | Local | Central | Mean | p | Test |
+|---|---|---|---|---|---|
+| none (reference) | 0.4023 (0.003) | 0.4163 (0.0001) | 0.4093 | 0.161 | 0.4699 |
+| **weekday, public holiday** | 0.4018 (0.003) | 0.4168 (0.0001) | 0.4093 | 0.188 | 0.4696 |
+| weekday, public and school holiday | 0.4016 (0.003) | 0.4167 (0.0001) | 0.4091 | 0.065 | 0.4708 |
+| all (with the time of the year) | 0.4009 (0.003) | 0.4163 (0.0003) | 0.4086 | best | 0.4697 |
+
+The calendar features change the error by less than 0.2%. The weekday and the
+public holidays stay, as the first candidate that is not clearly worse than
+the best one; the school holidays and the time of the year are left out.
+Without any calendar feature the error is the same, so the data of these
+households do not show that the calendar features help.
+
+**Step 4: regularisation**
+
+| Candidate | Local | Central | Mean | p | Test |
+|---|---|---|---|---|---|
+| none | 0.4018 (0.003) | 0.4168 (0.0001) | 0.4093 | 0.015 | 0.4696 |
+| **weight decay 0.0001** | 0.4020 (0.003) | 0.4163 (0.001) | 0.4091 | 0.047 | 0.4677 |
+| weight decay 0.001 | 0.4016 (0.003) | 0.4152 (0.001) | 0.4084 | 0.137 | 0.4674 |
+| dropout 0.1 | 0.4012 (0.003) | 0.4166 (0.0001) | 0.4089 | 0.174 | 0.4689 |
+| dropout 0.3 | 0.4004 (0.001) | 0.4162 (0.0001) | 0.4083 | best | 0.4685 |
+
+Dropout of 0.3 has the lowest error and is clearly better than no
+regularisation, but not clearly better than a weight decay of 0.0001. That is
+the first candidate in the list that is not clearly worse, so it is kept. The
+differences are below 0.3%.
+
+### Chosen settings
+
+| Part | Choice |
+|---|---|
+| Network | dense, one hidden layer of 32 units with ReLU: 24,960 weights (0.1 MB) |
+| Output | a correction on the median of the last 7 days |
+| Inputs | the 672 scaled quarter-hour values of the last 7 days, the weekday and whether the day is a public holiday |
+| Loss | absolute error on the scaled values |
+| Training | Adam, batches of 32, weight decay 0.0001, at most 200 epochs, stops when the validation loss has not improved for 10 epochs |
+| Learning rate | 0.003 for a model per household, 0.001 for one model for all households |
+
+### Check on the test period
+
+MAE in kW in the test period (15 November - 31 December) with the chosen
+settings, mean over the 3 seeds:
+
+| Household type (2 households each) | Naive | Model per household | One model for all |
+|---|---|---|---|
+| no solar panels, heat pump or electric vehicle | 0.153 | 0.154 | 0.155 |
+| solar panels | 0.183 | 0.184 | 0.191 |
+| heat pump | 0.310 | 0.315 | 0.311 |
+| heat pump and solar panels | 0.586 | 0.597 | 0.614 |
+| electric vehicle | 0.280 | 0.278 | 0.280 |
+| electric vehicle and solar panels | 0.301 | 0.302 | 0.312 |
+| heat pump and electric vehicle | 1.366 | 1.180 | 1.283 |
+| heat pump, electric vehicle and solar panels | 0.696 | 0.657 | 0.673 |
+| **all 16 households** | **0.484** | **0.458** | **0.477** |
+
+A model per household lowers the mean MAE by 5.4% compared with the naive
+median, one model for the 16 households by 1.5%. The gain is not spread over
+the households:
+
+- With a model per household 3 of the 16 households have a lower error than
+  the naive forecast (2%, 9% and 26% lower). All three have an electric
+  vehicle and two of them also a heat pump. For 3 households the model is the
+  naive forecast itself, because training found nothing better, and for the
+  other 10 the error is 0.1% to 4% higher.
+- With one model for the 16 households the error is lower for 4 households
+  (for two of them by less than 0.2%) and up to 7% higher for the other 12.
+
+### What these numbers say and what not
+
+- The validation period is used three times: to stop the training, to choose
+  the learning rate and to compare the candidates. The validation errors are
+  therefore too low, more for a model per household (16 models that each stop
+  at their own best epoch) than for one model for all households. A model per
+  household that starts from the naive forecast can also not be worse than
+  that forecast in the validation period, because training keeps the starting
+  weights when it finds nothing better. In the validation period the model
+  per household is 6.0% better than the naive median; the test period is the
+  fair check.
+- After the first step the kept candidate is never more than about 0.5% worse
+  than the best one of its step, and the test period does not put the
+  candidates in the same order. The size of the network, the calendar
+  features and the regularisation are a choice for the simplest setting, not
+  a proven optimum.
+- On these households one model for all 16 is not better than a model per
+  household (0.416 against 0.402 kW in the validation period, 0.477 against
+  0.458 kW in the test period). The 16 households are of 8 different types
+  and the federation has ten times as many. Whether a shared model helps
+  there, and what fine-tuning adds to it, is what the experiments have to
+  show.
+- For most households the median of the last 7 days is hard to beat with the
+  past net load and the calendar alone. The learned models gain where the
+  load is large and regular, here in homes with an electric vehicle.
+- The steps were done one after another. Combinations across the steps, such
+  as another loss with another network, were not tried.
+- The chosen setting has its best learning rate inside the five values for
+  both ways of training. That does not hold for every candidate: for one
+  model for all households the lowest rate (0.0001) is the best one for more
+  than half of them, and lower rates were not tried. The error is flat
+  there: for the chosen setting 0.4165, 0.4166 and 0.4163 kW with 0.0001,
+  0.0003 and 0.001. The linear model is the exception: as one model for all
+  households its error still falls from 0.4246 to 0.4202 kW between the two
+  lowest rates, so it may be too high and the 1.4% for the hidden layer too
+  large.
+- The search was changed once. A first version let local and central training
+  each choose their own network and compared candidates on the spread of
+  their 3 seeds. The two ended in different networks, one hidden layer of 32
+  units and two hidden layers, although these differ by 1% or less within
+  each way of training (step 2). The plan compares ways of training with one
+  network, so the search got its present form before the final run. The 468
+  trainings that both versions share gave exactly the same errors, and so did
+  all 750 trainings when the final run was repeated.
+
+Every training runs on one thread, so the number of processes does not change
+the result. The versions of the libraries are in
+`results/model_selection/environment.json`.
 
 ## Tests
 
@@ -215,3 +436,7 @@ The tests in `tests/test_dataset.py` check the prepared dataset itself: the
 number of households per type and role, 35,136 values per household, every
 value against the reading it was made from, the exclusion rules and the split.
 They are skipped as long as `fedload-data prepare` has not run.
+
+`tests/test_settings.py` checks that `configs/model.yaml` holds the settings
+that the model search kept: they have to be the ones in
+`results/model_selection/`.

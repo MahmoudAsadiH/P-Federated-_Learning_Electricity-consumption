@@ -1,0 +1,38 @@
+local:
+  network:
+    kind: mlp
+    hidden:
+    - 32
+    dropout: 0.0
+    baseline: median_7_days
+    drop_features:
+    - school_holiday
+    - year_sin
+    - year_cos
+  training:
+    epochs: 200
+    batch_size: 32
+    learning_rate: 0.003
+    weight_decay: 0.0001
+    loss: l1
+    patience: 10
+    proximal_mu: 0.0
+central:
+  network:
+    kind: mlp
+    hidden:
+    - 32
+    dropout: 0.0
+    baseline: median_7_days
+    drop_features:
+    - school_holiday
+    - year_sin
+    - year_cos
+  training:
+    epochs: 200
+    batch_size: 32
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    loss: l1
+    patience: 10
+    proximal_mu: 0.0
