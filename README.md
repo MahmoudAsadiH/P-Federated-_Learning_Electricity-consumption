@@ -176,7 +176,8 @@ are what a client and the server send to each other.
 The network can also start from a naive forecast. With the option `baseline`
 it predicts a correction on top of, for example, the median of the last 7 days.
 Its output layer then starts at zero, so an untrained network returns exactly
-that naive forecast.
+that naive forecast. With the option `drop_features` calendar features can be
+left out, to see whether the network needs them.
 
 All variants share one training loop (`fedload.models.training`): the model of
 one household, one model for all households together and the local work of a

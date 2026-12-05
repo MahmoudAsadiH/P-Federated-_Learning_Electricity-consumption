@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 
+from fedload.data.calendar import CALENDAR_FEATURES
 from fedload.data.windows import HISTORY_SIZE, INPUT_SIZE, OUTPUT_SIZE, Scaler
 from fedload.models.naive import NAIVE_FORECASTS
 from fedload.models.network import (
@@ -81,9 +82,75 @@ def test_calendar_features_reach_the_output():
     assert not torch.allclose(model(inputs), model(changed))
 
 
+def column(name: str) -> int:
+    return HISTORY_SIZE + CALENDAR_FEATURES.index(name)
+
+
+def test_feature_that_is_left_out_does_not_reach_the_output():
+    model = build_model(NetworkConfig(drop_features=("year_sin", "year_cos")))
+    inputs = random_inputs(3)
+
+    changed = inputs.clone()
+    changed[:, [column("year_sin"), column("year_cos")]] += 5.0
+    assert torch.equal(model(inputs), model(changed))
+
+    for name in set(CALENDAR_FEATURES) - {"year_sin", "year_cos"}:
+        changed = inputs.clone()
+        changed[:, column(name)] += 5.0
+        assert not torch.allclose(model(inputs), model(changed)), name
+
+
+def test_history_is_still_used_when_all_calendar_features_are_left_out():
+    model = build_model(NetworkConfig(drop_features=CALENDAR_FEATURES))
+    inputs = random_inputs(3)
+
+    changed = inputs.clone()
+    changed[:, HISTORY_SIZE:] += 5.0
+    assert torch.equal(model(inputs), model(changed))
+
+    for position in (0, 95, HISTORY_SIZE - 1):
+        changed = inputs.clone()
+        changed[:, position] += 5.0
+        assert not torch.allclose(model(inputs), model(changed)), position
+
+
+def test_leaving_features_out_makes_the_first_layer_smaller():
+    dropped = ("school_holiday", "year_sin", "year_cos")
+    model = build_model(NetworkConfig(drop_features=dropped))
+    assert model.body[0].in_features == INPUT_SIZE - 3 == 680
+    assert count_parameters(model) == 680 * 128 + 128 + 128 * OUTPUT_SIZE + OUTPUT_SIZE
+    linear = build_model(NetworkConfig(hidden=(), drop_features=dropped))
+    assert linear.head.in_features == 680
+
+
+def test_only_weights_are_stored_and_sent():
+    model = build_model(NetworkConfig(drop_features=("year_sin",)))
+    assert set(model.state_dict()) == {"body.0.weight", "body.0.bias", "head.weight", "head.bias"}
+
+
+def test_baseline_does_not_depend_on_the_features_that_are_left_out():
+    inputs = random_inputs(4)
+    everything = build_model(NetworkConfig(baseline="median_7_days"))
+    without = build_model(NetworkConfig(baseline="median_7_days", drop_features=CALENDAR_FEATURES))
+    assert torch.equal(everything(inputs), without(inputs))
+
+
+def test_settings_from_lists_equal_settings_from_tuples():
+    from_lists = NetworkConfig(hidden=[64, 32], drop_features=["year_sin"])
+    assert from_lists == NetworkConfig(hidden=(64, 32), drop_features=("year_sin",))
+    assert hash(from_lists) == hash(NetworkConfig(hidden=(64, 32), drop_features=("year_sin",)))
+
+
 @pytest.mark.parametrize(
     "arguments",
-    [{"baseline": "last_month"}, {"hidden": (64, 0)}, {"dropout": 1.0}, {"dropout": -0.1}],
+    [
+        {"baseline": "last_month"},
+        {"hidden": (64, 0)},
+        {"dropout": 1.0},
+        {"dropout": -0.1},
+        {"drop_features": ("temperature",)},
+        {"drop_features": ("year_sin", "year_sin")},
+    ],
 )
 def test_wrong_settings_are_refused(arguments):
     with pytest.raises(ValueError):

@@ -11,6 +11,9 @@ trained on its own when a shared model is fine-tuned for one household.
 With ``baseline`` set to a naive forecast the network does not predict the day
 itself but a correction on top of that naive forecast. The output layer then
 starts at zero, so an untrained network returns the naive forecast exactly.
+
+Calendar features can be left out with ``drop_features``. The samples keep all
+their columns; the network just does not look at the ones that are named.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
+from fedload.data.calendar import CALENDAR_FEATURES
 from fedload.data.sources import QUARTERS_PER_DAY
 from fedload.data.windows import HISTORY_DAYS, HISTORY_SIZE, INPUT_SIZE, OUTPUT_SIZE
 
@@ -50,22 +54,44 @@ class NetworkConfig:
     hidden: tuple[int, ...] = (128,)  # width of every hidden layer; () gives a linear model
     dropout: float = 0.0
     baseline: str = "none"
+    drop_features: tuple[str, ...] = ()  # calendar features the network does not use
 
     def __post_init__(self) -> None:
+        # lists (from a YAML file, for example) become tuples, so settings can be compared
+        object.__setattr__(self, "hidden", tuple(self.hidden))
+        object.__setattr__(self, "drop_features", tuple(self.drop_features))
         if self.baseline not in BASELINES:
             raise ValueError(f"baseline must be one of {BASELINES}, not {self.baseline!r}")
         if any(width < 1 for width in self.hidden):
             raise ValueError("every hidden layer needs at least one unit")
         if not 0.0 <= self.dropout < 1.0:
             raise ValueError("dropout must be at least 0 and below 1")
+        unknown = [name for name in self.drop_features if name not in CALENDAR_FEATURES]
+        if unknown:
+            raise ValueError(f"only {CALENDAR_FEATURES} can be left out, not {unknown}")
+        if len(set(self.drop_features)) != len(self.drop_features):
+            raise ValueError("a feature can be left out only once")
+
+    @property
+    def kept_inputs(self) -> list[int]:
+        """Columns of a sample that the network uses: the history and the kept features."""
+        calendar = [
+            HISTORY_SIZE + number
+            for number, name in enumerate(CALENDAR_FEATURES)
+            if name not in self.drop_features
+        ]
+        return [*range(HISTORY_SIZE), *calendar]
 
 
 class ForecastNet(nn.Module):
     def __init__(self, config: NetworkConfig | None = None) -> None:
         super().__init__()
         self.config = config or NetworkConfig()
+        kept = self.config.kept_inputs
+        # not a weight: it is rebuilt from the settings and never sent or stored
+        self.register_buffer("kept", torch.tensor(kept), persistent=False)
         layers: list[nn.Module] = []
-        size = INPUT_SIZE
+        size = len(kept)
         for width in self.config.hidden:
             layers += [nn.Linear(size, width), nn.ReLU()]
             if self.config.dropout > 0:
@@ -78,7 +104,8 @@ class ForecastNet(nn.Module):
             nn.init.zeros_(self.head.bias)
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-        output = self.head(self.body(inputs))
+        used = inputs if len(self.kept) == INPUT_SIZE else inputs[:, self.kept]
+        output = self.head(self.body(used))
         if self.config.baseline == "none":
             return output
         return output + baseline_forecast(inputs[:, :HISTORY_SIZE], self.config.baseline)
