@@ -11,22 +11,19 @@ from pathlib import Path
 import pandas as pd
 
 from fedload.config import DEFAULT_DATA_CONFIG, DataConfig, load_data_config
-from fedload.data.store import household_path, read_overview
-from fedload.data.windows import PERIODS, HouseholdData
-from fedload.evaluation.metrics import household_metrics
+from fedload.data.windows import PERIODS
 from fedload.evaluation.summary import by_type, overall
+from fedload.experiments.common import forecast_metrics, load_households
 from fedload.models.naive import NAIVE_FORECASTS
 
 
 def evaluate_naive(config: DataConfig, role: str, period: str) -> pd.DataFrame:
     """One row per household and naive forecast with the error measures."""
     rows = []
-    for household in read_overview(config.processed_dir, role).itertuples():
-        path = household_path(config.processed_dir, household.household_id)
-        data = HouseholdData.from_file(path, config.split)
-        samples = data.samples[period]
+    for household in load_households(config, role):
+        history = household.data.samples[period].history
         for name, forecast in NAIVE_FORECASTS.items():
-            metrics = household_metrics(samples.target, forecast(samples.history), data.naive_scale)
+            metrics = forecast_metrics(household, period, forecast(history))
             rows.append(
                 {
                     "household_id": household.household_id,
