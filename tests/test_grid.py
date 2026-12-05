@@ -101,3 +101,21 @@ def test_reading_from_another_year_is_an_error(readings):
     stray = readings.iloc[[0]].assign(local_time=pd.Timestamp("2025-01-01 00:00"))
     with pytest.raises(DataError):
         to_regular_grid(pd.concat([readings, stray], ignore_index=True), YEAR, TIMEZONE)
+
+
+def test_reading_without_a_value_is_an_error(readings):
+    broken = readings.copy()
+    days = broken["local_time"].between("2024-06-10 00:00", "2024-06-12 23:45")
+    broken.loc[days & (broken["household_id"] == 11), "offtake_kwh"] = np.nan
+    with pytest.raises(DataError, match="without a value"):
+        to_regular_grid(broken, YEAR, TIMEZONE)
+
+
+def test_missing_value_in_the_repeated_hour_is_an_error(readings):
+    broken = readings.copy()
+    twice = (broken["household_id"] == 12) & (
+        broken["local_time"] == pd.Timestamp("2024-10-27 02:30")
+    )
+    broken.loc[broken.index[twice][0], "injection_kwh"] = np.nan
+    with pytest.raises(DataError, match="without a value"):
+        to_regular_grid(broken, YEAR, TIMEZONE)

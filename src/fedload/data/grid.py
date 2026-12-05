@@ -11,7 +11,8 @@ brought to 96 slots: the missing hour is filled by linear interpolation between
 its neighbours and the two readings of each repeated quarter-hour are averaged.
 Every household then has 366 x 96 = 35,136 values for 2024.
 
-Any other gap or duplicate is treated as an error.
+Any other gap or duplicate is treated as an error, and so is a reading without
+a value.
 """
 
 from __future__ import annotations
@@ -128,6 +129,15 @@ def to_regular_grid(readings: pd.DataFrame, year: int, timezone: str) -> Regular
         households = sorted(irregular["household_id"].unique().tolist())
         raise DataError(
             f"{len(irregular)} unexpected gaps or duplicates in households {households[:10]}"
+        )
+    # only the missing hour in March may be filled in below, never a reading that has no value
+    without_value = ~np.isfinite(readings[list(VALUE_COLUMNS)].to_numpy(dtype=np.float64)).all(
+        axis=1
+    )
+    if without_value.any():
+        households = sorted(readings.loc[without_value, "household_id"].unique().tolist())
+        raise DataError(
+            f"{int(without_value.sum())} readings without a value in households {households[:10]}"
         )
     grid = year_grid(year)
     # the repeated hour in October: mean of the two readings of each quarter-hour

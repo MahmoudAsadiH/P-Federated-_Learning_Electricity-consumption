@@ -100,6 +100,9 @@ def read_type(
             convert_options=pacsv.ConvertOptions(column_types=RAW_COLUMN_TYPES),
         )
     check_raw_table(table, htype, expect_households)
+    endings = pc.unique(pc.utf8_slice_codeunits(table["Datum_Startuur"], 19)).to_pylist()
+    if endings != [".000Z"]:
+        raise DataError(f"{htype.csv_name}: time stamps do not end in .000Z but in {endings[:5]}")
     # "2024-01-01T00:00:00.000Z" -> naive local timestamp (the Z is not meaningful)
     stamps = pc.strptime(
         pc.utf8_slice_codeunits(table["Datum_Startuur"], 0, 19),

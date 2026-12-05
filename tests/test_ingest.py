@@ -70,6 +70,15 @@ def test_negative_volume_is_rejected(tmp_path):
         read_type(tmp_path, htype, expect_households=2)
 
 
+def test_time_stamps_in_another_format_are_rejected(tmp_path):
+    htype = TYPE_BY_KEY["hp_pv"]
+    rows = hp_pv_rows()
+    rows[1] = rows[1].replace("00:15:00.000Z", "00:15:00+01:00")
+    write_archive(tmp_path, htype.csv_name, rows)
+    with pytest.raises(DataError, match="time stamps"):
+        read_type(tmp_path, htype, expect_households=2)
+
+
 def test_number_of_meters_is_checked(tmp_path):
     htype = TYPE_BY_KEY["hp_pv"]
     write_archive(tmp_path, htype.csv_name, hp_pv_rows())
