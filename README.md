@@ -197,7 +197,8 @@ error on the scaled values (squared error and Huber loss can be chosen). With
 validation samples it stops when the validation loss no longer improves and
 keeps the weights of the best epoch, or the weights it started with when no
 epoch was better. A network that starts from a naive forecast is therefore
-never returned worse on the validation samples than that forecast. An optional
+never returned with a higher validation loss than that forecast. This holds
+for the loss it is trained with, not for every error measure. An optional
 FedProx term keeps the weights of a client near the shared model it received.
 A seed fixes the starting weights and the order of the samples: on the same
 machine and with the same number of threads a run gives exactly the same
@@ -215,13 +216,15 @@ households (2 of every type). They take no part in the federation, so the 160
 federation households played no role in this choice.
 
 ```bash
-python -m fedload.experiments.model_selection --workers 4
+python -m fedload.experiments.model_selection --workers 4 --output-dir results/model_selection
 ```
 
-The run trains 6,375 small models in about 21 minutes on 4 CPU cores. Its
-tables are in `results/model_selection/` and the chosen settings in
-`configs/model.yaml`. The table with every single training (`runs.csv`, 3 MB)
-is written next to them by the command and is not in the repository.
+The run trains 6,375 small models in about 21 minutes on 4 CPU cores and
+writes its tables to `results/model_selection/`. The table with every single
+training (`runs.csv`, 3 MB) is written there too and is not kept in the
+repository. The chosen settings (`chosen.yaml`) were copied by hand to
+`configs/model.yaml`, the file the rest of the project reads; a test checks
+that the two agree.
 
 ### How the choice is made
 
@@ -242,10 +245,13 @@ is written next to them by the command and is not in the repository.
   clearly worse. "Clearly" is decided household by household with the
   Wilcoxon signed-rank test over the 16 households, the test that is also
   used in the experiments (two-sided, p < 0.05).
-- Two candidates are only there to compare with, because the project plan
-  rules them out: a linear model (fine-tuning of the output layer alone needs
-  a layer before it) and a network without calendar features (the plan names
-  them as inputs). They are trained and shown, but they cannot be kept.
+- Two candidates are only there to compare with: they are trained and shown,
+  but they cannot be kept. The network without calendar features is left out
+  because the project plan names the calendar features as inputs. The linear
+  model is left out by a choice of this project, not by the plan: the plan
+  names fine-tuning of the output layer alone (as a fallback) and a private
+  output layer per household (as an extension), and both need a shared layer
+  before the output layer.
 
 ### Results
 
@@ -279,9 +285,11 @@ network with 128 units)
 
 A correction on the median of the last 7 days, trained with the absolute
 error, is clearly better than the eight other combinations. It is also the
-only one of the nine that beats the naive median in the test period (0.470
-against 0.484 kW). A network that predicts the day itself does not: 0.52 kW
-at best.
+only one of the nine with a lower mean error than the naive median in the
+test period (0.470 against 0.484 kW). That comes from one household, a home
+with a heat pump and an electric vehicle: without it the mean is 0.425 kW
+against 0.423 kW for the naive median. A network that predicts the day itself
+stays above the naive median: 0.52 kW at best.
 
 **Step 2: network**
 
@@ -302,10 +310,18 @@ The dense networks differ by less than 1%. The one with two hidden layers has
 the lowest error, but not clearly, so the smallest one stays. The networks
 with convolutions or an LSTM have a higher error than every dense network.
 The LSTM that reads the week hour by hour also needs 9 to 20 times the
-training time of the dense network with 32 units. The linear model shows what
-the hidden layer adds: 1.4% in the validation period and 0.1% in the test
-period. That is not a clear difference either (p = 0.072): without the rule
-that the network needs a hidden layer, the linear model would have been kept.
+training time of the dense network with 32 units.
+
+The linear model is the simplest candidate, and the best network is not
+clearly better than it either (p = 0.072). By the rule alone the linear model
+would have been kept; it is not, because this project wants a layer before
+the output layer. Compared directly, the kept network has a 1.4% lower error
+than the linear model in the validation period, lower for 12 of the 16
+households (p = 0.022). The test period does not confirm this: the two means
+are 0.1% apart and the linear model has the lower error for 14 of the 16
+households (p = 0.005). Only the household named in step 1 keeps the mean of
+the kept network below that of the linear model. So these households do not
+show that the hidden layer helps.
 
 **Step 3: calendar features** (next to the 7 days of net load)
 
@@ -317,10 +333,12 @@ that the network needs a hidden layer, the linear model would have been kept.
 | all (with the time of the year) | 0.4009 (0.003) | 0.4163 (0.0003) | 0.4086 | best | 0.4697 |
 
 The calendar features change the error by less than 0.2%. The weekday and the
-public holidays stay, as the first candidate that is not clearly worse than
-the best one; the school holidays and the time of the year are left out.
-Without any calendar feature the error is the same, so the data of these
-households do not show that the calendar features help.
+public holidays stay, as the first candidate that can be kept and is not
+clearly worse than the best one; the school holidays and the time of the year
+are left out. The network without any calendar feature has the same error and
+is not clearly worse either (p = 0.161): by the rule alone it would have been
+kept. So the data of these households do not show that the calendar features
+help; they stay because the plan names them as inputs.
 
 **Step 4: regularisation**
 
@@ -335,7 +353,11 @@ households do not show that the calendar features help.
 Dropout of 0.3 has the lowest error and is clearly better than no
 regularisation, but not clearly better than a weight decay of 0.0001. That is
 the first candidate in the list that is not clearly worse, so it is kept. The
-differences are below 0.3%.
+differences are below 0.3% (0.0010 kW at most) and smaller than the
+differences between the seeds: the three seeds of the kept candidate give
+0.4081 to 0.4098 kW. With one seed at a time the rule keeps the weight decay
+of 0.0001 for one seed and no regularisation for the other two. The weight
+decay is what the rule gives; the data do not show that it helps.
 
 ### Chosen settings
 
@@ -377,17 +399,37 @@ the households:
 - With one model for the 16 households the error is lower for 4 households
   (for two of them by less than 0.2%) and up to 7% higher for the other 12.
 
+Most of the gain in the mean comes from one household. The home with a heat
+pump and an electric vehicle that gains 26% gives 89% of the summed gain of
+the model per household. Without it the model per household is 0.8% better
+than the naive median (0.420 against 0.423 kW) and the one model for all
+households 1.3% worse (0.428 kW). The household in the middle is a little
+worse off with a model: the median over the 16 households is 0.375 kW (model
+per household) and 0.377 kW (one model for all) against 0.369 kW for the
+naive forecast. The Wilcoxon signed-rank test over the households gives no
+sign that the models are better than the naive median (one-sided p = 0.79 and
+0.95).
+
+The project plan aims at a lower error than the best naive forecast for at
+least 60% of the households. That target is for the personalised federated
+model, which is not built yet, but these two reference models are far from
+it on the development households: 3 of 16 (19%) and 4 of 16 (25%).
+
 ### What these numbers say and what not
 
 - The validation period is used three times: to stop the training, to choose
   the learning rate and to compare the candidates. The validation errors are
   therefore too low, more for a model per household (16 models that each stop
   at their own best epoch) than for one model for all households. A model per
-  household that starts from the naive forecast can also not be worse than
-  that forecast in the validation period, because training keeps the starting
-  weights when it finds nothing better. In the validation period the model
-  per household is 6.0% better than the naive median; the test period is the
-  fair check.
+  household that starts from the naive forecast and is trained with the
+  absolute error can also not be worse than that forecast in the validation
+  period, because training keeps the starting weights when it finds nothing
+  better. In the validation period the model per household is 6.0% better
+  than the naive median; the test period is the fair check.
+- Every candidate stops training on the loss it is trained with, also the
+  ones with the Huber loss and the squared error, while all candidates are
+  compared on the MAE. In step 1 this is a small advantage for the absolute
+  error.
 - After the first step the kept candidate is never more than about 0.5% worse
   than the best one of its step, and the test period does not put the
   candidates in the same order. The size of the network, the calendar
@@ -400,8 +442,10 @@ the households:
   there, and what fine-tuning adds to it, is what the experiments have to
   show.
 - For most households the median of the last 7 days is hard to beat with the
-  past net load and the calendar alone. The learned models gain where the
-  load is large and regular, here in homes with an electric vehicle.
+  past net load and the calendar alone. The model per household gains for 3
+  of the 8 homes with an electric vehicle, and most of that gain is one home;
+  for 4 other homes with an electric vehicle its error is higher and for 1 it
+  is the same. Why these three homes gain was not looked into.
 - The steps were done one after another. Combinations across the steps, such
   as another loss with another network, were not tried.
 - The chosen setting has its best learning rate inside the five values for
@@ -412,15 +456,24 @@ the households:
   0.0003 and 0.001. The linear model is the exception: as one model for all
   households its error still falls from 0.4246 to 0.4202 kW between the two
   lowest rates, so it may be too high and the 1.4% for the hidden layer too
-  large.
-- The search was changed once. A first version let local and central training
-  each choose their own network and compared candidates on the spread of
-  their 3 seeds. The two ended in different networks, one hidden layer of 32
-  units and two hidden layers, although these differ by 1% or less within
-  each way of training (step 2). The plan compares ways of training with one
-  network, so the search got its present form before the final run. The 468
-  trainings that both versions share gave exactly the same errors, and so did
-  all 750 trainings when the final run was repeated.
+  large. For a model per household three candidates have their best rate at
+  the upper edge (0.01) and still improve there: the LSTM that reads the week
+  day by day (0.4087 kW with 0.003, 0.4072 kW with 0.01) and the corrections
+  on the median with the Huber loss and the squared error. Higher rates were
+  not tried. The LSTM by day would need another 1.6% on the mean of the two
+  ways of training to reach the kept network.
+- The search was changed once, after the results of a first version had been
+  seen. That version let local and central training each choose their own
+  network, compared candidates on the spread of their 3 seeds and tried
+  learning rates up to 0.003. Local training ended with one hidden layer of
+  32 units, central training with two hidden layers and without calendar
+  features, although these networks differ by 1% or less within each way of
+  training (step 2). The plan compares ways of training with one network, so
+  the search got its present form before the final run. The same change made
+  the linear model and the network without calendar features candidates that
+  cannot be kept, and added the learning rate 0.01. The 468 trainings that
+  both versions share gave exactly the same errors, and so did all 750
+  trainings when the final run was repeated.
 
 Every training runs on one thread, so the number of processes does not change
 the result. The versions of the libraries are in

@@ -222,3 +222,5 @@ data/*
 outputs/
 runs/
 *.pt
+# every single training of an experiment: large, written again by the experiment
+results/*/runs.csv
